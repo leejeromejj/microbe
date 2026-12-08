@@ -1,4 +1,4 @@
-<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <title>미생물 전투 TEST</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -38,13 +38,20 @@
   .net button { cursor: pointer; }
   .net button:disabled { opacity: 0.4; cursor: default; }
   #netStatus { color: var(--accent); }
+  .tabs { display: flex; gap: 6px; }
+  .tabs button { font: inherit; font-size: 14px; font-weight: 700; color: var(--muted); background: var(--panel); border: 1px solid #12404f; border-radius: 4px; padding: 9px 18px; cursor: pointer; }
+  .tabs button[aria-selected="true"] { color: #03121a; background: var(--accent); border-color: var(--accent); }
+  .net[hidden] { display: none; }
 </style>
 
 <style id="touchCss">
   /* 터치 조작 (iPad/태블릿): 대전·플레이 중에만 표시 */
+  *, *::before, *::after { touch-action: manipulation; } /* 두 번 빠르게 탭해도 확대되지 않게 */
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } /* 더블탭 글자 선택·돋보기 방지 */
+  input { -webkit-user-select: text; user-select: text; }
   #touchUI { display: none; }
   body.touch-play #touchUI { display: block; }
-  body.touch-play .hint, body.touch-play .warn { display: none !important; }
+  body.touch-play .hint, body.touch-play .warn, body.touch-play .tabs { display: none !important; }
   #touchUI, #touchUI * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; -webkit-tap-highlight-color: transparent; }
   #tjoy { position: fixed; left: max(24px, env(safe-area-inset-left, 0px)); bottom: max(24px, env(safe-area-inset-bottom, 0px)); width: 150px; height: 150px; border-radius: 50%; background: rgba(95, 227, 198, 0.12); border: 2px solid rgba(95, 227, 198, 0.45); z-index: 50; }
   #tknob { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; background: rgba(95, 227, 198, 0.55); border: 2px solid rgba(215, 241, 245, 0.8); pointer-events: none; }
@@ -61,7 +68,11 @@
 </style>
 
 <div class="wrap">
-  <div class="net">
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" id="tabMain" aria-selected="true">PVE · PVP</button>
+    <button type="button" role="tab" id="tabWave" aria-selected="false">7스테이지</button>
+  </div>
+  <div class="net" id="netPanel">
     <b>온라인 1:1</b>
     <form id="authBox">
       <input id="userName" placeholder="아이디" maxlength="12" autocomplete="username">
@@ -280,7 +291,7 @@ let state = "menu";
 let tGlobal = 0;
 let camPos = V(AW / 2, AH / 2), camOff = V(0, 0);
 let sel = 0;
-let menuRects = [], startRect = { x: 1000, y: 652, w: 236, h: 50 }, waveRect = { x: 752, y: 652, w: 236, h: 50 };
+let menuRects = [], startRect = { x: 1000, y: 652, w: 236, h: 50 };
 let P = null;
 let enemies = [], spawnQueue = [], pproj = [], eproj = [], clouds = [], minions = [], parts = [], texts = [], fxs = [], nutrients = [], zones = [], debris = [];
 let nextId = 1, wave = 0, waveTimer = 0, waveActive = false, kills = 0, shake = 0, timePlay = 0, prevDash = false, curMult = 1;
@@ -290,12 +301,17 @@ let arena = null, duel = null, hpk = 1, camZoom = 1, hitstop = 0, hurtFlash = 0,
 let unlocked = new Set(), best = {}, runStats = null, resetArm = 0;
 const SAVE_KEY = "microbe_wars_save_v1";
 let pvp = null; // 온라인 대전 중일 때만 객체 (online.js)
+let tab = "main"; // "main": PVE(1:1 결투)·PVP(온라인), "wave": 7스테이지
+const hiddenChar = i => { const c = CHARS[i]; return !!c && c.id === "nema" && !CHARS.every(x => x.id === "nema" || unlocked.has(x.id)); }; // 선충: 나머지를 모두 얻기 전까지 숨김
 const keys = new Set();
 const mouse = { x: 640, y: 360, l: false, r: false };
 
 function menuLayout() {
-  menuRects = [];
-  for (let i = 0; i < 15; i++) menuRects.push({ x: 44 + (i % 5) * 240, y: 78 + Math.floor(i / 5) * 128, w: 232, h: 120 });
+  menuRects = []; let slot = 0;
+  for (let i = 0; i < 15; i++) {
+    if (hiddenChar(i)) { menuRects.push({ x: -9999, y: -9999, w: 0, h: 0 }); continue; }
+    menuRects.push({ x: 44 + (slot % 5) * 240, y: 78 + Math.floor(slot / 5) * 128, w: 232, h: 120 }); slot++;
+  }
 }
 const inRect = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 const key = (...codes) => codes.some(c => keys.has(c));
@@ -312,12 +328,12 @@ function worldMouse() { return V((mouse.x - VW / 2) / camZoom + camPos.x + camOf
 cv.addEventListener("contextmenu", e => e.preventDefault());
 cv.addEventListener("mousemove", e => { const p = canvasPos(e); mouse.x = p.x; mouse.y = p.y; });
 cv.addEventListener("mousedown", e => {
-  cv.focus();
+  cv.focus(); menuLayout();
   const p = canvasPos(e); mouse.x = p.x; mouse.y = p.y;
   if (e.button === 0) mouse.l = true;
   if (e.button === 2) mouse.r = true;
   if (e.button === 2 && state === "menu") {
-    for (let i = 0; i < menuRects.length; i++) if (inRect(p, menuRects[i])) { setFighter(i); break; }
+    for (let i = 0; i < menuRects.length; i++) if (inRect(p, menuRects[i])) { if (tab === "wave") pick(i); else setFighter(i); break; }
     mouse.r = false;
   }
   if (e.button !== 0) return;
@@ -325,9 +341,8 @@ cv.addEventListener("mousedown", e => {
     if (inRect(p, musicRect)) { toggleAudio("music"); return; }
     if (inRect(p, sfxRect)) { toggleAudio("sfx"); return; }
     if (inRect(p, resetRect)) { onReset(); return; }
-    if (inRect(p, startRect)) { startDuel(); return; }
-    if (inRect(p, waveRect)) { startGame(); return; }
-    for (let i = 0; i < menuRects.length; i++) if (inRect(p, menuRects[i])) { setSel(i); return; }
+    if (inRect(p, startRect)) { tryStart(); return; }
+    for (let i = 0; i < menuRects.length; i++) if (inRect(p, menuRects[i])) { pick(i); return; }
   } else if (state === "dead" || state === "win") {
     if (pvp) { if (pvp.over) leavePvp(); } else { state = "menu"; mouse.l = false; }
   } else if (state === "play" && !pvp && mode === "duel" && duel && duel.intro > 0.6) duel.intro = 0.6;
@@ -343,14 +358,13 @@ window.addEventListener("keydown", e => {
   keys.add(e.code);
   if (!first) return;
   if (state === "menu") {
-    const n = CHARS.length - 1;
     switch (e.code) {
-      case "ArrowLeft": case "KeyA": setSel(Math.max(0, sel - 1)); break;
-      case "ArrowRight": case "KeyD": setSel(Math.min(n, sel + 1)); break;
-      case "ArrowUp": case "KeyW": setSel(Math.max(0, sel - 5)); break;
-      case "ArrowDown": case "KeyS": setSel(Math.min(n, sel + 5)); break;
+      case "ArrowLeft": case "KeyA": moveSel(-1); break;
+      case "ArrowRight": case "KeyD": moveSel(1); break;
+      case "ArrowUp": case "KeyW": moveSel(-5); break;
+      case "ArrowDown": case "KeyS": moveSel(5); break;
       case "Enter": case "NumpadEnter": case "Space": tryStart(); break;
-      case "KeyF": startDuel(); break;
+      case "KeyF": if (tab === "main") startDuel(); break;
       case "KeyQ": setFighter(sel); break;
     }
   } else if (state === "dead" || state === "win") {
@@ -366,9 +380,31 @@ window.addEventListener("keydown", e => {
 window.addEventListener("keyup", e => keys.delete(e.code));
 
 function tryStart() {
-  if (!unlocked.has(CHARS[sel].id)) startDuel();
-  else startGame();
+  if (tab === "wave") startGame("wave"); else startDuel();
 }
+function pick(i) {
+  setSel(i);
+  if (tab === "wave" && sel === i && unlocked.has(CHARS[i].id)) fighter = i; // 7스테이지: 누르면 바로 출전 캐릭터
+}
+function moveSel(d) { // 숨김 칸을 건너뛰고 화면에 보이는 순서대로 이동
+  const v = CHARS.map((c, i) => i).filter(i => !hiddenChar(i));
+  pick(v[clamp(v.indexOf(sel) + d, 0, v.length - 1)]);
+}
+function setTab(t) {
+  if (t === tab || state !== "menu") return;
+  if (t === "wave" && typeof online !== "undefined" && (online.waiting || online.match)) { status("대전 대기를 취소한 뒤 이동할 수 있습니다"); return; }
+  tab = t; msgT = 0;
+  if (t === "wave") sel = fighter;
+  $tabs();
+  sfx("click");
+}
+function $tabs() {
+  document.getElementById("tabMain").setAttribute("aria-selected", tab === "main");
+  document.getElementById("tabWave").setAttribute("aria-selected", tab === "wave");
+  document.getElementById("netPanel").hidden = tab !== "main";
+}
+document.getElementById("tabMain").addEventListener("click", () => setTab("main"));
+document.getElementById("tabWave").addEventListener("click", () => setTab("wave"));
 const canDuel = i => i < CHARS.length && !!RK[CHARS[i].id];
 function startDuel() {
   if (!canDuel(sel)) { sfx("deny"); showMsg("하급(C티어)은 결투 상대가 없습니다 — 다른 상대를 좌클릭"); return; }
@@ -1880,9 +1916,9 @@ function onReset() {
     showMsg("진행이 초기화되었습니다");
   } else { resetArm = performance.now() + 3000; showMsg("한 번 더 누르면 해금 기록이 초기화됩니다"); }
 }
-function setSel(i) { if (i >= CHARS.length) return; sel = i; sfx("click"); }
+function setSel(i) { if (i >= CHARS.length || hiddenChar(i)) return; sel = i; sfx("click"); }
 function setFighter(i) {
-  if (i >= CHARS.length) return;
+  if (i >= CHARS.length || hiddenChar(i)) return;
   if (!unlocked.has(CHARS[i].id)) { showMsg("아직 보유하지 않은 캐릭터입니다"); sfx("deny"); return; }
   fighter = i; sfx("click");
 }
@@ -1925,7 +1961,7 @@ function progress(id) {
 function checkConditions() {
   if (!runStats) return;
   for (const ch of CHARS) {
-    if (unlocked.has(ch.id) || !COND[ch.id]) continue;
+    if (unlocked.has(ch.id) || !COND[ch.id] || hiddenChar(CHARS.indexOf(ch))) continue;
     if (progress(ch.id).done) unlock(ch.id, "조건 완수: " + COND[ch.id].text);
   }
 }
@@ -1933,7 +1969,7 @@ function checkConditions() {
 function finishRun() {
   if (mode === "wave" && runStats) {
     for (const ch of CHARS) {
-      if (!COND[ch.id] || (unlocked.has(ch.id) && !newUnlocked.includes(ch.id))) continue;
+      if (!COND[ch.id] || hiddenChar(CHARS.indexOf(ch)) || (unlocked.has(ch.id) && !newUnlocked.includes(ch.id))) continue;
       best[ch.id] = Math.max(best[ch.id] || 0, newUnlocked.includes(ch.id) ? 1 : progress(ch.id).ratio);
     }
     writeSave();
@@ -2464,7 +2500,7 @@ function drawHud() {
     if (cdn > 0) txt(`${cdn.toFixed(1)}s`, x + 142, y + 24, 20, K(1, 0.95, 0.6), "right");
   }
   if (mode === "wave" && runStats) {
-    const rows = CHARS.filter(ch => !unlocked.has(ch.id) && COND[ch.id]).map(ch => ({ ch, pr: progress(ch.id) }))
+    const rows = CHARS.filter((ch, i) => !hiddenChar(i) && !unlocked.has(ch.id) && COND[ch.id]).map(ch => ({ ch, pr: progress(ch.id) }))
       .sort((a, b) => b.pr.ratio - a.pr.ratio).slice(0, 3);
     if (rows.length) {
       txt("해금 미션", 1256, 66, 12, K(1, 0.85, 0.4), "right");
@@ -2510,7 +2546,7 @@ function drawHud() {
     } else {
       txt("승리! 물방울 생태계를 평정했다", 640, 270, 38, K(0.6, 1, 0.8), true);
       txt(`처치 ${kills}   시간 ${mm}:${ss}`, 640, 322, 20, "#fff", true);
-      txt(unlocked.has("nema") ? "SS티어 선충 보유 중" : "SS티어 선충 — S티어로 완주하거나 결투에서 이기면 획득", 640, 370, 20, K(1, 0.85, 0.4), true);
+      if (!hiddenChar(CHARS.findIndex(c => c.id === "nema"))) txt(unlocked.has("nema") ? "SS티어 선충 보유 중" : "SS티어 선충 — S티어로 완주하거나 결투에서 이기면 획득", 640, 370, 20, K(1, 0.85, 0.4), true);
       drawUnlockLines(408);
       txt("Enter / 클릭: 캐릭터 선택으로", 640, 456, 18, "#e6e6e6", true);
     }
@@ -2644,11 +2680,15 @@ const resetRect = { x: 540, y: 656, w: 190, h: 30 };
 function drawLock(x, y, c) { fr(x - 7, y, 14, 11, c); sa(x, y, 5, PI, TAU, c, 2.5); }
 
 function drawMenu() {
+  menuLayout();
+  if (hiddenChar(sel)) sel = CHARS.findIndex((c, i) => !hiddenChar(i));
+  if (hiddenChar(fighter)) fighter = Math.max(0, CHARS.findIndex((c, i) => !hiddenChar(i) && unlocked.has(c.id)));
   fr(0, 0, VW, VH, "rgba(0,8,15,0.82)");
   txt("미생물 전투 — TEST BUILD", 640, 44, 30, K(0.7, 1, 0.9), true);
-  txt("좌클릭: 결투 상대 · 우클릭: 내 캐릭터 — 결투는 횟수 제한 없음, 최초 클리어 시 그 캐릭터 지급", 640, 66, 14, K(0.7, 0.85, 0.9), true);
-  txt(`해금 ${unlocked.size} / ${CHARS.length}`, 1236, 44, 16, K(1, 0.85, 0.4), "right");
+  txt(tab === "wave" ? "7스테이지 — 출전할 캐릭터를 고르고 출격. 잠긴 캐릭터를 누르면 해금 조건 확인" : "좌클릭: 결투 상대 · 우클릭: 내 캐릭터 — 결투는 횟수 제한 없음, 최초 클리어 시 그 캐릭터 지급", 640, 66, 14, K(0.7, 0.85, 0.9), true);
+  txt(`해금 ${CHARS.filter((c, i) => !hiddenChar(i) && unlocked.has(c.id)).length} / ${CHARS.filter((c, i) => !hiddenChar(i)).length}`, 1236, 44, 16, K(1, 0.85, 0.4), "right");
   for (let i = 0; i < CHARS.length; i++) {
+    if (hiddenChar(i)) continue;
     const r = menuRects[i], on = i === sel;
     const ch = CHARS[i];
     const open = !!ch && unlocked.has(ch.id);
@@ -2661,14 +2701,14 @@ function drawMenu() {
       txt(ch.name, r.x + 92, r.y + 34, ch.name.length > 8 ? 13 : 16);
       txt(`막 ${ch.mem} · 속도 ${ch.speed}`, r.x + 92, r.y + 58, 13, K(0.75, 0.9, 1));
       txt(ch.tier, r.x + (ch.tier === "SS" ? 200 : 214), r.y + 28, 22, tc);
-      if (i === fighter) txt("내 캐릭터 (우클릭)", r.x + 92, r.y + 82, 12, K(0.5, 1, 0.9));
-      if (on && canDuel(i)) txt("결투 상대 (좌클릭)", r.x + 92, r.y + 102, 12, K(1, 0.65, 0.55));
+      if (i === fighter) txt(tab === "wave" ? "출전 캐릭터" : "내 캐릭터 (우클릭)", r.x + 92, r.y + 82, 12, K(0.5, 1, 0.9));
+      if (tab === "main" && on && canDuel(i)) txt("결투 상대 (좌클릭)", r.x + 92, r.y + 102, 12, K(1, 0.65, 0.55));
     } else if (ch) {
       org(V(r.x + 50, r.y + 62), -0.3 + 0.2 * Math.sin(tGlobal * 1.5 + i), ch.style, Math.min(ch.r, 22), col(0.3, 0.38, 0.45), tGlobal + i, portExt(ch), 0.55);
       txt(ch.name, r.x + 92, r.y + 34, 16, "#8497a3");
-      txt("잠김 — 결투 / 조건", r.x + 92, r.y + 58, 13, "#6c808c");
-      txt(`조건 최고 ${Math.round((best[ch.id] || 0) * 100)}%`, r.x + 92, r.y + 80, 12, "#6c808c");
-      { const gg = gapOf(ch, CHARS[fighter]), gq = GAPT[gapKey(gg)]; txt(`결투 ${stars(gq.stars)}`, r.x + 92, r.y + 102, 12, gq.col); }
+      txt(tab === "wave" ? "잠김 — 조건" : "잠김 — 결투", r.x + 92, r.y + 58, 13, "#6c808c");
+      if (tab === "wave") txt(`조건 최고 ${Math.round((best[ch.id] || 0) * 100)}%`, r.x + 92, r.y + 80, 12, "#6c808c");
+      if (tab === "main") { const gg = gapOf(ch, CHARS[fighter]), gq = GAPT[gapKey(gg)]; txt(`결투 ${stars(gq.stars)}`, r.x + 92, r.y + 102, 12, gq.col); }
       txt(ch.tier, r.x + (ch.tier === "SS" ? 200 : 214), r.y + 28, 22, "#5c6e78");
       drawLock(r.x + 208, r.y + 92, "#8497a3");
     }
@@ -2679,7 +2719,7 @@ function drawMenu() {
   if (sc0 && unlocked.has(sc0.id)) {
     const ch = sc0;
     txt(`[${ch.tier}티어] ${ch.name}`, 64, 498, 20, tierCol(ch.tier));
-    if (canDuel(sel)) { const fc = CHARS[fighter], q = GAPT[gapKey(gapOf(ch, fc))]; txt(`내 캐릭터 ${fc.name} → 결투 난이도 ${stars(q.stars)} ${q.label}`, 1216, 498, 14, q.col, "right"); }
+    if (tab === "main" && canDuel(sel)) { const fc = CHARS[fighter], q = GAPT[gapKey(gapOf(ch, fc))]; txt(`내 캐릭터 ${fc.name} → 결투 난이도 ${stars(q.stars)} ${q.label}`, 1216, 498, 14, q.col, "right"); }
     txt(ch.desc, 64, 522, 15, K(0.9, 0.95, 1));
     txt(ch.weak, 64, 543, 15, K(1, 0.75, 0.7));
     const kn = ["J·좌클릭", "K·우클릭", "L·E"];
@@ -2690,11 +2730,15 @@ function drawMenu() {
     const g = gapOf(ch, fc0), gt = GAPT[gapKey(g)];
     txt(`[${ch.tier}티어] ${ch.name} — 잠김`, 64, 498, 20, tierCol(ch.tier));
     txt(ch.desc, 64, 518, 14, K(0.75, 0.85, 0.95));
-    txt("상대 특성: " + RK[ch.id].trait, 64, 538, 14, K(1, 0.75, 0.7, 0.9));
-    txt(`해금 ①  1:1 결투 승리   (출전 ${fc0.name} ${fc0.tier}티어 → 등급 격차 ${g > 0 ? "+" : ""}${g})`, 64, 562, 15, K(1, 0.85, 0.4));
-    txt(`난이도 ${stars(gt.stars)}  ${gt.label}  —  상대 막 ×${gt.hp} · 피해 ×${gt.dmg} · 속도 ×${gt.spd} · 쿨타임 ×${gt.cd}`, 64, 584, 14, gt.col);
-    txt(`해금 ②  조건 완수: ${COND[ch.id].text}   (최고 진행도 ${pct}%)`, 64, 608, 14, K(1, 0.85, 0.4));
-    txt("좌클릭: 결투 상대 · 우클릭: 내 캐릭터. 조건은 일반 출격(웨이브)에서 한 판 안에 달성해야 합니다.", 64, 632, 12, K(0.7, 0.8, 0.85));
+    if (tab === "wave") {
+      txt(`해금 조건: ${COND[ch.id].text}`, 64, 552, 16, K(1, 0.85, 0.4));
+      txt(`최고 진행도 ${pct}% — 7스테이지 한 판 안에 달성해야 합니다.`, 64, 580, 14, K(0.7, 0.8, 0.85));
+    } else {
+      txt("상대 특성: " + RK[ch.id].trait, 64, 538, 14, K(1, 0.75, 0.7, 0.9));
+      txt(`해금: 1:1 결투 승리   (출전 ${fc0.name} ${fc0.tier}티어 → 등급 격차 ${g > 0 ? "+" : ""}${g})`, 64, 562, 15, K(1, 0.85, 0.4));
+      txt(`난이도 ${stars(gt.stars)}  ${gt.label}  —  상대 막 ×${gt.hp} · 피해 ×${gt.dmg} · 속도 ×${gt.spd} · 쿨타임 ×${gt.cd}`, 64, 584, 14, gt.col);
+      txt("좌클릭: 결투 상대 · 우클릭: 내 캐릭터 (모바일: 탭 / 길게 누르기)", 64, 608, 13, K(0.7, 0.8, 0.85));
+    }
   }
   const open = !!sc0 && unlocked.has(sc0.id), dok = canDuel(sel);
   const btn = (r, on, bg, edge, label) => {
@@ -2702,8 +2746,8 @@ function drawMenu() {
     sr(r.x, r.y, r.w, r.h, on ? edge : "#666673", 2);
     txt(label, r.x + 118, r.y + 32, 19, on ? "#fff" : "#a0a0aa", true);
   };
-  btn(waveRect, true, "rgba(26,115,102,0.95)", K(0.6, 1, 0.9, 0.9), open ? "웨이브 출격 (Enter)" : "웨이브 출격");
-  btn(startRect, dok, "rgba(140,80,20,0.95)", K(1, 0.8, 0.5, 0.9), !dok ? "결투 상대 없음" : open ? "1:1 결투 (F)" : "1:1 결투 (Enter)");
+  if (tab === "wave") btn(startRect, true, "rgba(26,115,102,0.95)", K(0.6, 1, 0.9, 0.9), "7스테이지 출격");
+  else btn(startRect, dok, "rgba(140,80,20,0.95)", K(1, 0.8, 0.5, 0.9), !dok ? "결투 상대 없음" : open ? "1:1 결투 (F)" : "1:1 결투 (Enter)");
   for (const [r, k, label] of [[musicRect, "music", "음악"], [sfxRect, "sfx", "효과음"]]) {
     fr(r.x, r.y, r.w, r.h, "rgba(10,28,38,0.9)");
     sr(r.x, r.y, r.w, r.h, audioOn[k] ? K(0.6, 1, 0.9, 0.8) : "#666673", 1.5);
@@ -3008,6 +3052,7 @@ function startPvp(m) {
   // 방을 만든 쪽/들어온 쪽 구분 없이 각자 화면에서 자신이 왼쪽에 서도록, 상대 좌표는 좌우 반전해 그린다.
   fighter = mine; duelTarget = theirs; mode = "duel";
   pvp = { name: m.opp.name, char: oc, over: false, applying: false, dots: {}, dotTag: {}, fx: [], acc: 0, snap: null, age: 0, ghost: { proj: [], clouds: [], minions: [] } };
+  tab = "main"; $tabs();
   startGame("duel");
   status(`대전 중: ${m.opp.name}`);
   cv.focus(); cv.scrollIntoView({ block: "nearest" });
@@ -3224,6 +3269,14 @@ function drawGhosts() {
 (function touchControls() {
   const isTouch = (window.matchMedia && matchMedia("(pointer: coarse)").matches) || navigator.maxTouchPoints > 0;
   if (!isTouch) return;
+  // 확대 방지: 핀치(iOS gesture) 와 빠른 더블탭. 버튼·입력창은 CSS touch-action 이 막으므로 그대로 둔다
+  for (const ev of ["gesturestart", "gesturechange", "gestureend", "dblclick"]) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
+  let lastEnd = 0;
+  document.addEventListener("touchend", e => {
+    const now = Date.now();
+    if (now - lastEnd < 400 && e.cancelable && !e.target.closest("input, textarea, button")) e.preventDefault();
+    lastEnd = now;
+  }, { passive: false });
   const ui = document.getElementById("touchUI");
   const joy = document.getElementById("tjoy"), knob = document.getElementById("tknob");
   const held = new Set(); // 터치가 넣어 둔 키 코드
