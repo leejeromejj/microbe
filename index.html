@@ -1,0 +1,3191 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>미생물 전투 TEST</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700&display=swap">
+<style>
+  /* Layout: single full-width game canvas (16:9) with a one-line control hint below. */
+  :root {
+    --bg: #03121a;
+    --panel: #07202b;
+    --fg: #d7f1f5;
+    --muted: #7fa6b0;
+    --accent: #5fe3c6;
+    color-scheme: dark;
+  }
+  html, body { height: auto; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+    padding-block: 12px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  canvas {
+    width: 100%; aspect-ratio: 16 / 9; display: block; max-width: 100%;
+    background: #03121a; border: 1px solid #12404f; border-radius: 4px; cursor: crosshair; touch-action: none;
+  }
+  .hint { font-size: 13px; color: var(--muted); line-height: 1.6; }
+  .hint b { color: var(--fg); font-weight: 700; }
+  .warn { display: none; font-size: 13px; color: #ffcf8a; }
+  @media (pointer: coarse) { .warn { display: block; } }
+  .net { background: var(--panel); border: 1px solid #12404f; border-radius: 4px; padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
+  .net form, .net .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
+  .net input, .net button { font: inherit; color: var(--fg); background: #03121a; border: 1px solid #1d5b6e; border-radius: 4px; padding: 5px 9px; }
+  .net input { width: 130px; }
+  .net button { cursor: pointer; }
+  .net button:disabled { opacity: 0.4; cursor: default; }
+  #netStatus { color: var(--accent); }
+</style>
+
+<div class="wrap">
+  <div class="net">
+    <b>온라인 1:1</b>
+    <form id="authBox">
+      <input id="userName" placeholder="아이디" maxlength="12" autocomplete="username">
+      <input id="userPw" type="password" placeholder="비밀번호 (6자 이상)" autocomplete="current-password">
+      <button type="submit">로그인</button>
+      <button type="button" id="registerBtn">가입</button>
+    </form>
+    <div class="row" id="lobbyBox" hidden>
+      <span id="who"></span>
+      <button id="quickBtn">랜덤 매칭</button>
+      <button id="createBtn">방 만들기</button>
+      <input id="roomCode" placeholder="방 코드" maxlength="5">
+      <button id="joinBtn">참가</button>
+      <button id="cancelBtn" hidden>대기 취소</button>
+      <button id="logoutBtn">로그아웃</button>
+    </div>
+    <span id="netStatus">로그인하면 해금 기록과 전적이 서버에 저장됩니다.</span>
+  </div>
+  <canvas id="c" width="1280" height="720" tabindex="0"></canvas>
+  <div class="hint"><b>WASD</b> 이동 · <b>마우스</b> 조준 · <b>J/K/L</b> 또는 <b>마우스 좌/우클릭·E</b> 스킬 · <b>Space</b> 대시 · <b>ESC</b> 메뉴. 캔버스를 한 번 클릭해야 키 입력이 들어갑니다. 선택 화면에서는 좌클릭으로 결투 상대, 우클릭으로 내 캐릭터를 고릅니다(키보드: Q 내 캐릭터, F 결투). 효과음은 M, 배경음악은 N으로 켜고 끕니다. 처음에는 하급(C티어) 미생물만 쓸 수 있고, 나머지는 1:1 결투 승리나 조건 완수로 해금됩니다. 1:1 결투는 상대가 내 실제 능력치와 스킬로 싸우며, 등급이 두 단계 이상 높은 상대는 사실상 불가능한 수준입니다.</div>
+  <div class="warn">키보드와 마우스가 필요한 테스트 빌드라 모바일에서는 조작이 어렵습니다.</div>
+</div>
+
+<script>
+"use strict";
+// ============================================================ 기본 설정
+const AW = 2400, AH = 1500, VW = 1280, VH = 720, MAX_WAVE = 7;
+const cv = document.getElementById("c");
+const ctx = cv.getContext("2d");
+const FONT = '"Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo","Noto Sans CJK KR",sans-serif';
+try { document.fonts.load('16px "Noto Sans KR"', "미생물 전투 막 무결성 ATP"); } catch (e) {}
+
+let scale = 1;
+function resize() {
+  const r = cv.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.round(r.width * dpr);
+  cv.height = Math.round(r.width * 9 / 16 * dpr);
+  scale = cv.width / VW;
+}
+window.addEventListener("resize", resize);
+
+// ============================================================ 유틸
+const PI = Math.PI, TAU = Math.PI * 2;
+const V = (x, y) => ({ x, y });
+const add = (a, b) => V(a.x + b.x, a.y + b.y);
+const sub = (a, b) => V(a.x - b.x, a.y - b.y);
+const mul = (a, k) => V(a.x * k, a.y * k);
+const len = a => Math.hypot(a.x, a.y);
+const nrm = a => { const l = Math.hypot(a.x, a.y); return l > 1e-6 ? V(a.x / l, a.y / l) : V(0, 0); };
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const fromAng = a => V(Math.cos(a), Math.sin(a));
+const angOf = a => Math.atan2(a.y, a.x);
+const lerpV = (a, b, t) => V(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const angDiff = (from, to) => { let d = (to - from) % TAU; if (d > PI) d -= TAU; if (d < -PI) d += TAU; return d; };
+const lerpAng = (a, b, t) => a + angDiff(a, b) * t;
+const rf = (a, b) => a + Math.random() * (b - a);
+const ri = (a, b) => Math.floor(rf(a, b + 1));
+const randn = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * v); };
+const brown = (s, dt) => V(randn() * s * Math.sqrt(dt), randn() * s * Math.sqrt(dt));
+const col = (r, g, b) => ({ r, g, b });
+const K = (r, g, b, a = 1) => `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${a})`;
+const K2 = (c, a = 1) => K(c.r, c.g, c.b, a);
+
+// ============================================================ 데이터
+let CHARS = [], ENEMY = {}, WAVES = [], COND = {};
+const S = (name, kind, cost, cd, d, extra = {}) => ({ name, kind, cost, cd, d, ...extra });
+const C = (id, name, tier, color, style, r, speed, mem, regen, desc, weak, skills) =>
+  ({ id, name, tier, color, style, r, speed, mem, atp: 100, regen, desc, weak, skills });
+
+function buildData() {
+  ENEMY = {
+    ecoli: { name: "대장균", gram: "neg", hp: 24, r: 10, speed: 150, dmg: 5, rate: 0.8, ai: "run", turn: 6, kb: 160, style: "rod", color: col(0.55, 0.85, 0.5), res: {} },
+    staph: { name: "황색포도상구균", gram: "pos", hp: 42, r: 12, speed: 90, dmg: 7, rate: 0.9, ai: "chase", turn: 4, kb: 200, style: "coccus", color: col(0.95, 0.85, 0.35), res: { invade: 0.1, pierce: 0.6, ros: 0.8, antibiotic: 1.2 } },
+    myco: { name: "결핵균", gram: "myco", hp: 95, r: 14, speed: 65, dmg: 11, rate: 1.0, ai: "chase", turn: 3, kb: 260, style: "myco", color: col(0.75, 0.6, 0.4), res: { digest: 0.1, antibiotic: 0.25, ros: 0.5, pierce: 0.7, phage: 0.7, toxin: 0.7, invade: 0.2 } },
+    spitter: { name: "독소 분비균", gram: "neg", hp: 30, r: 11, speed: 115, dmg: 4, rate: 0.9, ai: "spit", turn: 5, kb: 120, style: "rod", color: col(0.72, 0.42, 0.88), res: {} },
+    cilia: { name: "섬모충 사냥꾼", gram: "euk", hp: 170, r: 26, speed: 190, dmg: 12, rate: 1.0, ai: "dart", turn: 5, kb: 420, style: "cilia", color: col(0.5, 0.7, 0.95), res: { phage: 0, invade: 0, antibiotic: 0.4, toxin: 0.8, pierce: 0.7 } },
+    amoeba: { name: "거대 아메바 (보스)", gram: "euk", hp: 950, r: 66, speed: 95, dmg: 10, rate: 1.0, ai: "boss", turn: 3, kb: 300, style: "amoeba", boss: true, color: col(0.8, 0.6, 0.7), res: { phage: 0, invade: 0, antibiotic: 0.4, toxin: 0.7, pierce: 0.7, engulf: 0.3, digest: 0 } }
+  };
+  WAVES = [
+    { ecoli: 8 }, { ecoli: 8, staph: 4 }, { ecoli: 6, staph: 6, spitter: 3 },
+    { myco: 4, staph: 6, spitter: 4, ecoli: 6 }, { cilia: 2, ecoli: 10, myco: 3 },
+    { cilia: 3, myco: 5, spitter: 6, staph: 8 }, { amoeba: 1, ecoli: 10, cilia: 2 }
+  ];
+  CHARS = [
+    C("nema", "선충", "SS", col(0.93, 0.88, 0.78), "nema", 48, 135, 600, 12,
+      "근육·신경·큐티클을 가진 다세포 동물. 질긴 큐티클이 독소와 항생제를 대부분 튕겨낸다.",
+      "약점: 느리고 몸집이 커서 잘 맞는다 / 원거리 공격 수단이 없다",
+      [S("인두 물기", "arc", 10, 0.8, "머리 앞을 강하게 빨아 물기", { reach: 115, half: 42, dmg: 34, tag: "physical", knock: 250 }),
+       S("몸통 후려치기", "nova", 28, 5, "S자로 몸을 휘둘러 주변을 날려버림", { r: 155, dmg: 45, tag: "physical", knock: 1000 }),
+       S("짓누르기", "lunge", 22, 6, "몸을 던져 길목의 적을 짓누름", { spd: 640, dur: 0.32, dmg: 55, tag: "physical" })]),
+    C("amoeba", "아메바", "S", col(0.6, 0.85, 0.9), "amoeba", 30, 165, 210, 12,
+      "세균보다 수백 배 큰 진핵 포식자. 위족으로 작은 적을 통째로 삼킨다.",
+      "약점: 느리고 커서 원거리 독소에 맞기 쉽다 / 보스급은 삼킬 수 없다",
+      [S("위족 포획", "engulf", 12, 0.8, "앞의 작은 적을 삼켜 소화 (최대 2마리, 3.5초)", { reach: 90, half: 60, max_r: 46, max: 2, hold: 3.5, dps: 30, tag: "digest" }),
+       S("위족 휘두르기", "nova", 20, 3.5, "주변 적을 크게 밀어내며 타격", { r: 130, dmg: 14, tag: "physical", knock: 900 }),
+       S("위족 돌진", "dashi", 16, 3, "세포질 흐름으로 미끄러지듯 회피 (무적)")]),
+    C("macro", "대식세포", "S", col(0.9, 0.6, 0.55), "macro", 28, 155, 240, 10,
+      "느리지만 크고 튼튼한 탱커. 삼켜서 소화 게이지로 처리한다.",
+      "약점: 결핵균처럼 소화를 버티는 상대에게는 삼켜도 뱉어낸다 / 느림",
+      [S("삼키기", "engulf", 10, 0.8, "앞의 적 1마리를 삼켜 소화 (3초)", { reach: 80, half: 55, max_r: 34, max: 1, hold: 3, dps: 26, tag: "digest" }),
+       S("항원 제시", "nova", 25, 8, "범위 내 적에 6초간 표식 (받는 피해 +30%)", { r: 320, dmg: 0, tag: "physical", knock: 0, fx: "mark" }),
+       S("막 경화", "buff", 20, 8, "3초간 받는 피해 50% 감소", { fx: "shield", dur: 3, red: 0.5 })]),
+    C("dileptus", "딜렙투스", "S", col(0.95, 0.75, 0.4), "dileptus", 24, 205, 130, 12,
+      "긴 주둥이의 독 주머니로 먹이를 마비시킨 뒤 삼키는 섬모충 포식자.",
+      "약점: 큰 몸집 — 마비 없이는 삼킬 수 없고, 급회전이 느리다",
+      [S("독침 주둥이", "arc", 12, 0.7, "긴 사거리 독침, 맞은 적을 1.4초 마비", { reach: 200, half: 9, dmg: 13, tag: "toxin", knock: 0, para: 1.4 }),
+       S("삼키기", "swallow", 20, 3, "마비된 적을 통째로 삼킴 (큰 피해 + 회복)", { reach: 120 }),
+       S("섬모 급선회", "dashi", 15, 3, "섬모를 일제히 저어 급가속 회피 (무적)")]),
+    C("neutro", "호중구", "A", col(0.85, 0.8, 0.95), "neutro", 17, 265, 100, 13,
+      "면역 돌격형. 식균, 활성산소, 그물덫(NETs)으로 단기 폭딜.",
+      "약점: 수명 약 70초(결투는 110초) — 시간이 지날수록 약해지고 끝나면 붕괴 (처치 시 수명 연장)",
+      [S("식균 물기", "arc", 8, 0.4, "근접 부채꼴 물기", { reach: 62, half: 55, dmg: 16, tag: "digest", knock: 220 }),
+       S("활성산소 폭발", "nova", 35, 6, "주변 폭발 (활성산소는 결핵균에 약함)", { r: 130, dmg: 38, tag: "ros", knock: 400 }),
+       S("그물덫 NETs", "cloud", 30, 9, "앞에 끈끈한 그물 (적 감속 + 지속 피해)", { ahead: 110, r: 100, life: 5, dps: 7, tag: "physical", slow: 0.55 })]),
+    C("vibrio", "비브리오 콜레라", "A", col(0.4, 0.9, 0.75), "comma", 12, 285, 95, 14,
+      "6형 분비계(T6SS)로 독침을 쏘아 이웃 세균을 찌른다.",
+      "약점: 두꺼운 세포벽(포도상구균, 결핵균)에 약하고 근접 전투에 의존",
+      [S("T6SS 창", "arc", 9, 0.38, "일직선 관통 찌르기", { reach: 150, half: 5, dmg: 17, tag: "pierce", knock: 300 }),
+       S("T6SS 일제 사격", "proj", 36, 5, "사방 12발 창 발사", { n: 12, spread: 360, spd: 720, life: 0.22, dmg: 15, tag: "pierce", r: 8, pierce: true }),
+       S("편모 급가속", "dashi", 16, 3, "순간 가속 회피 (무적)")]),
+    C("pseudo", "슈도모나스", "A", col(0.3, 0.9, 0.5), "rod", 12, 245, 75, 14,
+      "군집 감지(쿼럼 센싱)로 개체가 많을수록 강해지고 바이오필름으로 방어.",
+      "약점: 혼자일 때는 약하다 — 먼저 군집을 불러야 한다",
+      [S("피오시아닌 침", "proj", 7, 0.28, "빠른 독소 탄", { n: 1, spread: 0, spd: 560, life: 0.9, dmg: 8, tag: "toxin", r: 6 }),
+       S("쿼럼 센싱", "summon", 35, 8, "동료 3개체 소환 (군집 수만큼 피해 증가, 최대 10)", { n: 3 }),
+       S("바이오필름", "cloud", 30, 10, "점액 지대: 안에서 받는 피해 60% 감소, 적 감속", { ahead: 0, r: 95, life: 8, dps: 0, tag: "physical", slow: 0.5, shield: true })]),
+    C("lacry", "라크리마리아", "A", col(0.85, 0.55, 0.85), "lacry", 13, 295, 60, 14,
+      "몸길이 수 배로 늘어나는 목으로 멀리서 찌르고 낚아챈다.",
+      "약점: 목을 뻗는 동안 몸이 굳고 피해를 더 받는다 / 막 내구도 낮음",
+      [S("목 찌르기", "arc", 10, 0.6, "초장거리 일직선 찌르기 (뻗는 동안 고정, 피격 +40%)", { reach: 340, half: 3.5, dmg: 17, tag: "pierce", knock: 200, root: 0.35, vuln: 0.6 }),
+       S("목 감아 당기기", "hook", 22, 5, "중소형 적 하나를 끌어당기고 잠깐 마비", { reach: 380, half: 14, pull: 2800 }),
+       S("목 반동 회피", "dashi", 16, 3, "순간 회피 (무적)")]),
+    C("didinium", "디디니움", "A", col(0.95, 0.5, 0.7), "didinium", 18, 255, 90, 12,
+      "술통 모양의 섬모충 포식자. 독포 작살로 마비시킨 뒤 자기 몸만 한 먹이도 통째로 삼킨다.",
+      "약점: 먹이가 마비되지 않으면 삼킬 수 없고, 포낭 속에서는 움직일 수 없다 / 작살이 빗나가면 무방비",
+      [S("독포 작살", "proj", 12, 0.6, "빠르고 짧은 독포 한 발, 맞은 적을 0.9초 마비", { n: 1, spread: 0, spd: 820, life: 0.3, dmg: 9, tag: "toxin", r: 7, para: 0.9 }),
+       S("통째 삼키기", "swallow", 20, 3, "마비된 적을 몸집이 커도 통째로 삼킴 (큰 피해 + 회복)", { reach: 150, dmg: 110, heal: 20, maxr: 58 }),
+       S("포낭 형성", "buff", 25, 10, "2.5초간 포낭에 들어가 받는 피해 85% 감소, 막 회복 (이동 불가)", { fx: "cyst", dur: 2.5, red: 0.85 })]),
+    C("bdello", "브델로비브리오", "B", col(0.98, 0.6, 0.25), "comma", 10, 340, 90, 14,
+      "몸길이의 수십~100배/초로 헤엄치는 포식 세균. 그람음성균 안으로 침투한다.",
+      "약점: 그람양성균, 결핵균, 진핵세포에게는 거의 무력",
+      [S("침투 돌진", "lunge", 14, 0.45, "그람음성균에 침투 (4초 지속 피해, 처치 시 회복)", { spd: 950, dur: 0.2, dmg: 12, tag: "invade", fx: "invade" }),
+       S("사냥 광란", "buff", 30, 10, "5초간 이동 +50%, 모든 쿨타임 절반", { fx: "frenzy", dur: 5 }),
+       S("급가속 회피", "dashi", 16, 3, "순간 회피 (무적)")]),
+    C("phage", "박테리오파지 T4", "B", col(0.55, 0.95, 0.45), "phage", 11, 235, 75, 12,
+      "세균에게만 DNA를 주입해 용균시킨다. 폭발은 주변 세균으로 연쇄 감염.",
+      "약점: 진핵세포(섬모충, 아메바)에는 피해 0 / 막 내구도 최저",
+      [S("착지 감염", "lunge", 16, 0.6, "세균에 DNA 주입 (3.2초 후 용균 폭발)", { spd: 820, dur: 0.18, dmg: 3, tag: "phage", fx: "infect" }),
+       S("용균 유도", "lyse", 18, 4, "감염된 숙주를 즉시 폭발시킴 (연쇄 감염)"),
+       S("캡시드 경화", "buff", 25, 9, "2.5초간 받는 피해 60% 감소", { fx: "shield", dur: 2.5, red: 0.6 })]),
+    C("strepto", "스트렙토미세스", "B", col(0.7, 0.55, 0.9), "strepto", 16, 150, 110, 12,
+      "항생제를 뿜는 토양 균사체. 느리지만 구역을 장악한다.",
+      "약점: 매우 느림 / 결핵균 같은 내성균에는 효과 미미",
+      [S("항생제 투사", "proj", 9, 0.5, "느린 탄, 착탄 지점에 작은 항생제 구름", { n: 1, spread: 0, spd: 380, life: 1.4, dmg: 11, tag: "antibiotic", r: 8, burst: { r: 55, life: 3, dps: 8 } }),
+       S("항생제 구름", "cloud", 40, 7, "확산하는 대형 독구름 (5초)", { ahead: 0, r: 135, life: 5, dps: 13, tag: "antibiotic", slow: 0 }),
+       S("균사 방패", "buff", 25, 8, "3초간 받는 피해 50% 감소", { fx: "shield", dur: 3, red: 0.5 })]),
+    C("bacillus", "바실러스 서브틸리스", "C", col(0.9, 0.85, 0.5), "bacillus", 13, 230, 100, 13,
+      "포자 변신으로 거의 무적이 되는 생존 전문가. 천연 항생제도 분비.",
+      "약점: 포자 중에는 이동/공격 불가 / 화력이 낮다",
+      [S("리포펩타이드 침", "proj", 12, 0.5, "3발 산탄", { n: 3, spread: 20, spd: 520, life: 0.7, dmg: 7, tag: "toxin", r: 6 }),
+       S("포자 변신", "buff", 25, 12, "3초 무적 (행동 불가), ATP 3배 회복, 해제 시 막 복구", { fx: "spore", dur: 3 }),
+       S("바실리신 분비", "cloud", 25, 8, "작은 항생제 구름 (4초)", { ahead: 70, r: 85, life: 4, dps: 11, tag: "antibiotic", slow: 0 })]),
+    C("deino", "데이노코쿠스", "C", col(0.95, 0.4, 0.35), "tetrad", 14, 190, 170, 12,
+      "방사선과 건조에 극강인 내구형. 방사선 지대에서 오히려 강해진다.",
+      "약점: 평소 화력이 낮다 (방사선 지대: 피해 면역 + 공격 40% 증가)",
+      [S("박치기", "arc", 5, 0.35, "근접 타격, 큰 넉백", { reach: 52, half: 50, dmg: 9, tag: "physical", knock: 420 }),
+       S("DNA 복구", "buff", 30, 10, "5초간 초당 막 9 회복", { fx: "regen", dur: 5 }),
+       S("카로티노이드 방벽", "buff", 20, 8, "4초간 받는 피해 60% 감소", { fx: "shield", dur: 4, red: 0.6 })])
+  ];
+
+  // 해금 조건 (한 판 기준). 하급(C티어)은 처음부터 열려 있어 조건이 없다.
+  COND = {
+    nema: { kind: "winS", short: "S티어 완주", text: "S티어 캐릭터로 WAVE 7까지 클리어하고 승리" },
+    bdello: { kind: "gram", gram: "neg", n: 25, short: "그람음성", text: "한 판에서 그람음성균(대장균·독소 분비균) 25마리 처치" },
+    phage: { kind: "bact", n: 40, short: "세균 처치", text: "한 판에서 세균 40마리 처치 (진핵생물 제외)" },
+    strepto: { kind: "tag", tag: "antibiotic", n: 15, short: "항생제 처치", text: "한 판에서 항생제로 15마리 처치 (바실리신 분비 활용)" },
+    vibrio: { kind: "type", type: "staph", n: 12, short: "포도상구균", text: "한 판에서 두꺼운 벽의 황색포도상구균 12마리 처치" },
+    pseudo: { kind: "kills", n: 60, short: "총 처치", text: "한 판에서 60마리 처치 (군집의 힘)" },
+    lacry: { kind: "lowdmg", wave: 4, max: 60, short: "저피해 W4", text: "받은 피해 60 이하로 WAVE 4 도달" },
+    neutro: { kind: "speed", wave: 2, t: 80, short: "속공 W2", text: "WAVE 2를 80초 안에 클리어 (빠른 초동 대응)" },
+    amoeba: { kind: "win", short: "보스 처치", text: "WAVE 7 보스 아메바를 처치하고 승리" },
+    macro: { kind: "type", type: "myco", n: 8, short: "결핵균", text: "한 판에서 소화에 저항하는 결핵균 8마리 처치" },
+    dileptus: { kind: "type", type: "cilia", n: 4, short: "섬모충", text: "한 판에서 섬모충 사냥꾼 4마리 처치" },
+    didinium: { kind: "type", type: "spitter", n: 10, short: "독소 분비균", text: "한 판에서 독소 분비균 10마리 처치 (독을 쏘는 먹이 사냥)" }
+  };
+
+  // 1:1 결투 상대 (하급을 제외한 10종). 저항표/세부 AI는 아래 RK(결투 키트)와 rivalStep에 있다.
+  // 결투 상대는 플레이어가 쓰는 "실제 능력치"(막·속도·ATP·스킬·쿨타임)를 그대로 쓰고, 등급 격차(GAPT)만큼 강화/약화된다.
+  const euk = { phage: 0, invade: 0, antibiotic: 0.4, toxin: 0.8, pierce: 0.8 };
+  const RIV = {
+    nema: { gram: "euk", res: { phage: 0, invade: 0, antibiotic: 0.2, toxin: 0.25, pierce: 0.6, engulf: 0.1, digest: 0.1 } },
+    didinium: { gram: "euk", res: euk },
+    bdello: { gram: "neg", res: {} },
+    phage: { gram: "virus", res: { antibiotic: 0, invade: 0, phage: 0 } },
+    strepto: { gram: "pos", res: { antibiotic: 0, invade: 0.1, pierce: 0.6 } },
+    vibrio: { gram: "neg", res: {} },
+    pseudo: { gram: "neg", res: {} },
+    lacry: { gram: "euk", res: euk },
+    neutro: { gram: "euk", res: { ...euk, ros: 0 } },
+    macro: { gram: "euk", res: { ...euk, digest: 0.2 } },
+    dileptus: { gram: "euk", res: euk },
+    amoeba: { gram: "euk", res: { phage: 0, invade: 0, antibiotic: 0.4, toxin: 0.7, pierce: 0.7, engulf: 0.3, digest: 0.3 } }
+  };
+  for (const id of Object.keys(RIV)) {
+    const ch = CHARS.find(c => c.id === id), v = RIV[id];
+    ENEMY["r_" + id] = { name: ch.name, gram: v.gram, hp: ch.mem, r: ch.r, speed: ch.speed, dmg: 0, rate: 1, ai: "rival", turn: 5, kb: 200, style: ch.style, color: ch.color, res: v.res, rival: true };
+  }
+  ENEMY.pmin = { name: "군집 개체", gram: "neg", hp: 27, r: 6, speed: 215, dmg: 5, rate: 0.7, ai: "chase", turn: 6, kb: 110, style: "rod", color: col(0.3, 0.9, 0.5), res: {} };
+}
+
+// ============================================================ 상태
+let state = "menu";
+let tGlobal = 0;
+let camPos = V(AW / 2, AH / 2), camOff = V(0, 0);
+let sel = 0;
+let menuRects = [], startRect = { x: 1000, y: 652, w: 236, h: 50 }, waveRect = { x: 752, y: 652, w: 236, h: 50 };
+let P = null;
+let enemies = [], spawnQueue = [], pproj = [], eproj = [], clouds = [], minions = [], parts = [], texts = [], fxs = [], nutrients = [], zones = [], debris = [];
+let nextId = 1, wave = 0, waveTimer = 0, waveActive = false, kills = 0, shake = 0, timePlay = 0, prevDash = false, curMult = 1;
+let msg = "", msgT = 0;
+let mode = "wave", fighter = 0, duelTarget = -1, hazards = [], newUnlocked = [], toast = { text: "", sub: "", t: 0 };
+let arena = null, duel = null, hpk = 1, camZoom = 1, hitstop = 0, hurtFlash = 0, arenaDust = [];
+let unlocked = new Set(), best = {}, runStats = null, resetArm = 0;
+const SAVE_KEY = "microbe_wars_save_v1";
+let pvp = null; // 온라인 대전 중일 때만 객체 (online.js)
+const keys = new Set();
+const mouse = { x: 640, y: 360, l: false, r: false };
+
+function menuLayout() {
+  menuRects = [];
+  for (let i = 0; i < 15; i++) menuRects.push({ x: 44 + (i % 5) * 240, y: 78 + Math.floor(i / 5) * 128, w: 232, h: 120 });
+}
+const inRect = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+const key = (...codes) => codes.some(c => keys.has(c));
+
+function showMsg(s) { if (msg === s && msgT > 1.2) return; msg = s; msgT = 2.2; }
+
+// ============================================================ 입력
+function canvasPos(e) {
+  const r = cv.getBoundingClientRect();
+  return V((e.clientX - r.left) * VW / r.width, (e.clientY - r.top) * VH / r.height);
+}
+function worldMouse() { return V((mouse.x - VW / 2) / camZoom + camPos.x + camOff.x, (mouse.y - VH / 2) / camZoom + camPos.y + camOff.y); }
+
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("mousemove", e => { const p = canvasPos(e); mouse.x = p.x; mouse.y = p.y; });
+cv.addEventListener("mousedown", e => {
+  cv.focus();
+  const p = canvasPos(e); mouse.x = p.x; mouse.y = p.y;
+  if (e.button === 0) mouse.l = true;
+  if (e.button === 2) mouse.r = true;
+  if (e.button === 2 && state === "menu") {
+    for (let i = 0; i < menuRects.length; i++) if (inRect(p, menuRects[i])) { setFighter(i); break; }
+    mouse.r = false;
+  }
+  if (e.button !== 0) return;
+  if (state === "menu") {
+    if (inRect(p, musicRect)) { toggleAudio("music"); return; }
+    if (inRect(p, sfxRect)) { toggleAudio("sfx"); return; }
+    if (inRect(p, resetRect)) { onReset(); return; }
+    if (inRect(p, startRect)) { startDuel(); return; }
+    if (inRect(p, waveRect)) { startGame(); return; }
+    for (let i = 0; i < menuRects.length; i++) if (inRect(p, menuRects[i])) { setSel(i); return; }
+  } else if (state === "dead" || state === "win") {
+    if (pvp) { if (pvp.over) leavePvp(); } else { state = "menu"; mouse.l = false; }
+  } else if (state === "play" && !pvp && mode === "duel" && duel && duel.intro > 0.6) duel.intro = 0.6;
+});
+window.addEventListener("mouseup", e => { if (e.button === 0) mouse.l = false; if (e.button === 2) mouse.r = false; });
+cv.addEventListener("blur", () => { keys.clear(); mouse.l = mouse.r = false; });
+
+window.addEventListener("keydown", e => {
+  const focused = document.activeElement === cv;
+  if (!focused) return;
+  if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
+  const first = !keys.has(e.code);
+  keys.add(e.code);
+  if (!first) return;
+  if (state === "menu") {
+    const n = CHARS.length - 1;
+    switch (e.code) {
+      case "ArrowLeft": case "KeyA": setSel(Math.max(0, sel - 1)); break;
+      case "ArrowRight": case "KeyD": setSel(Math.min(n, sel + 1)); break;
+      case "ArrowUp": case "KeyW": setSel(Math.max(0, sel - 5)); break;
+      case "ArrowDown": case "KeyS": setSel(Math.min(n, sel + 5)); break;
+      case "Enter": case "NumpadEnter": case "Space": tryStart(); break;
+      case "KeyF": startDuel(); break;
+      case "KeyQ": setFighter(sel); break;
+    }
+  } else if (state === "dead" || state === "win") {
+    if (["Enter", "Space", "KeyR"].includes(e.code)) { if (pvp) { if (pvp.over) leavePvp(); } else state = "menu"; }
+  } else if (state === "play") {
+    if (e.code === "Escape" && pvp) {
+      if (performance.now() < (pvp.quitArm || 0)) wsSend({ t: "forfeit" });
+      else { pvp.quitArm = performance.now() + 3000; showMsg("ESC를 한 번 더 누르면 기권(패배)합니다"); }
+    } else if (e.code === "Escape") { finishRun(); state = "menu"; }
+    else if (e.code === "Enter" && !pvp && mode === "duel" && duel && duel.intro > 0.6) duel.intro = 0.6;
+  }
+});
+window.addEventListener("keyup", e => keys.delete(e.code));
+
+function tryStart() {
+  if (!unlocked.has(CHARS[sel].id)) startDuel();
+  else startGame();
+}
+const canDuel = i => i < CHARS.length && !!RK[CHARS[i].id];
+function startDuel() {
+  if (!canDuel(sel)) { sfx("deny"); showMsg("하급(C티어)은 결투 상대가 없습니다 — 다른 상대를 좌클릭"); return; }
+  duelTarget = sel; startGame("duel");
+}
+
+function startGame(m = "wave") {
+  mode = m;
+  const c = CHARS[fighter];
+  arena = null; duel = null; hpk = 1; camZoom = 1; hitstop = 0; hurtFlash = 0; arenaDust = [];
+  P = {
+    c, r: c.r, pos: V(AW / 2, AH / 2), vel: V(0, 0), push: V(0, 0), mv: V(0, 0),
+    mem: c.mem, maxmem: c.mem, atp: c.atp, maxatp: c.atp, face: 0, cd: [0, 0, 0],
+    iframes: 0, shield: 0, shield_red: 0, frenzy: 0, spore: 0, spore_on: false, root: 0, vuln: 0,
+    slow: 0, regen_buff: 0, evade: 0, dash_t: 0, dash_cd: 0, dash_dir: V(1, 0),
+    held: 0, held_by: 0, lunge_t: 0, lunge_dir: V(1, 0), lunge_s: null, lunge_hit: [], life: 0, biofilm: false, dot: 0,
+    infect: 0, infectDmg: 0, memShow: c.mem, neck: 0, neckT: 0, neckX: 1, cyst: 0,
+    para: 0, ccGrace: 0, mark: 0, invaded: 0, grabbed: 0, grabDps: 0, grabTag: "digest"
+  };
+  enemies = []; spawnQueue = []; pproj = []; eproj = []; clouds = []; minions = []; parts = []; texts = []; fxs = []; nutrients = []; zones = []; hazards = []; newUnlocked = []; runStats = newRunStats();
+  wave = 0; waveTimer = 2.5; waveActive = false; kills = 0; timePlay = 0; shake = 0; curMult = 1;
+  prevDash = key("Space", "ShiftLeft", "ShiftRight");
+  camPos = V(P.pos.x, P.pos.y);
+  state = "play";
+  if (m === "duel") {
+    // 결투장: 작은 슬라이드 글라스 아레나 + 높은 줌. 막(체력)은 결투용으로 3배 (양쪽 동일).
+    hpk = 3;
+    P.mem = P.maxmem = c.mem * hpk; P.memShow = P.mem;
+    arena = { cx: AW / 2, cy: AH / 2, w: 860, h: 460, R: 120 };
+    arena.x0 = arena.cx - arena.w / 2; arena.x1 = arena.cx + arena.w / 2; arena.y0 = arena.cy - arena.h / 2; arena.y1 = arena.cy + arena.h / 2;
+    P.pos = V(arena.cx - 300, arena.cy);
+    const rv = pvp ? makeRemote(CHARS[duelTarget]) : makeRival(CHARS[duelTarget].id, c);
+    enemies.push(rv);
+    duel = { gap: pvp ? 0 : rv.gap, gt: pvp ? { col: "#d7f1f5", label: "원래 능력치", stars: 0 } : rv.gt, rv, intro: 3.0, introMax: 3.0, end: 0, focus: null };
+    for (let i = 0; i < 90; i++) arenaDust.push({ pos: V(rf(arena.x0, arena.x1), rf(arena.y0, arena.y1)), vel: mul(fromAng(rf(0, TAU)), rf(3, 14)), size: rf(1, 3.4), a: rf(0.08, 0.34) });
+    camPos = V(arena.cx, arena.cy); camZoom = 1.0;
+  } else showMsg(c.name + " 출격! 곧 WAVE 1");
+}
+
+// ============================================================ 사운드 (Web Audio 합성 — 외부 파일 없음)
+const AUDIO_KEY = "microbe_wars_audio_v1";
+const audioOn = { music: true, sfx: true };
+try { const a = JSON.parse(localStorage.getItem(AUDIO_KEY) || "null"); if (a) { audioOn.music = a.music !== false; audioOn.sfx = a.sfx !== false; } } catch (e) {}
+const musicRect = { x: 44, y: 26, w: 112, h: 28 }, sfxRect = { x: 164, y: 26, w: 124, h: 28 };
+let AC = null, sfxBus = null, musicBus = null, noiseBuf = null, audioMeter = null;
+const sfxLast = {};
+function initAudio() {
+  if (AC) { if (AC.state === "suspended" && !document.hidden) AC.resume(); return; }
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  AC = new Ctx();
+  const comp = AC.createDynamicsCompressor();
+  audioMeter = AC.createAnalyser();
+  comp.connect(audioMeter); audioMeter.connect(AC.destination);
+  sfxBus = AC.createGain(); musicBus = AC.createGain();
+  sfxBus.connect(comp); musicBus.connect(comp);
+  noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  applyAudio();
+  setInterval(musicTick, 60);
+}
+function applyAudio() {
+  if (!AC) return;
+  sfxBus.gain.value = audioOn.sfx ? 0.55 : 0;
+  musicBus.gain.value = audioOn.music ? 0.32 : 0;
+}
+function toggleAudio(k) {
+  audioOn[k] = !audioOn[k]; applyAudio();
+  try { localStorage.setItem(AUDIO_KEY, JSON.stringify(audioOn)); } catch (e) {}
+  showMsg((k === "music" ? "배경음악 " : "효과음 ") + (audioOn[k] ? "켬" : "끔"));
+}
+window.addEventListener("mousedown", initAudio, true);
+window.addEventListener("keydown", e => {
+  initAudio();
+  if (e.repeat || e.target.tagName === "INPUT") return;
+  if (e.code === "KeyN") toggleAudio("music");
+  if (e.code === "KeyM") toggleAudio("sfx");
+}, true);
+document.addEventListener("visibilitychange", () => { if (AC) document.hidden ? AC.suspend() : AC.resume(); });
+
+function env(bus, t, dur, vol, attack = 0.005) {
+  const g = AC.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  g.connect(bus);
+  return g;
+}
+// 음정 있는 소리: f0 → f1 로 미끄러짐
+function tone(type, f0, f1, dur, vol, delay = 0, bus = sfxBus, at = AC.currentTime, attack = 0.005) {
+  const t = at + delay, o = AC.createOscillator();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(f1, 20), t + dur);
+  o.connect(env(bus, t, dur, vol, attack));
+  o.start(t); o.stop(t + dur + 0.02);
+}
+// 잡음: 필터를 통과시켜 타격/물결 소리를 만든다
+function hiss(ftype, f0, f1, dur, vol, delay = 0, bus = sfxBus, at = AC.currentTime) {
+  const t = at + delay, s = AC.createBufferSource(), f = AC.createBiquadFilter();
+  s.buffer = noiseBuf; f.type = ftype;
+  f.frequency.setValueAtTime(f0, t);
+  f.frequency.exponentialRampToValueAtTime(Math.max(f1, 20), t + dur);
+  s.connect(f); f.connect(env(bus, t, dur, vol));
+  s.start(t, Math.random() * 0.4); s.stop(t + dur + 0.02);
+}
+const arp = (type, notes, step, dur, vol, delay = 0) => notes.forEach((n, i) => tone(type, hz(n), hz(n), dur, vol, delay + i * step));
+const hz = n => 440 * Math.pow(2, (n - 69) / 12);
+
+// [최소 재생 간격(초), 소리]
+const SFX = {
+  // 내 스킬
+  proj: [0.07, () => tone("square", 720, 260, 0.09, 0.13)],
+  arc: [0.07, () => { hiss("bandpass", 2600, 700, 0.12, 0.35); tone("sawtooth", 380, 160, 0.08, 0.08); }],
+  lunge: [0.1, () => { hiss("lowpass", 600, 2600, 0.18, 0.3); tone("sawtooth", 130, 330, 0.16, 0.14); }],
+  nova: [0.15, () => { tone("sine", 240, 50, 0.4, 0.45); hiss("lowpass", 3000, 200, 0.35, 0.3); }],
+  cloud: [0.15, () => hiss("bandpass", 400, 1400, 0.4, 0.3)],
+  buff: [0.15, () => arp("triangle", [64, 71, 76], 0.06, 0.18, 0.2)],
+  summon: [0.15, () => { for (let i = 0; i < 4; i++) tone("sine", 300 + i * 90, 700 + i * 120, 0.09, 0.18, i * 0.05); }],
+  dashi: [0.1, () => hiss("highpass", 900, 4200, 0.16, 0.28)],
+  lyse: [0.15, () => { tone("sawtooth", 500, 60, 0.3, 0.2); hiss("bandpass", 1800, 300, 0.3, 0.35); }],
+  swallow: [0.15, () => tone("sine", 420, 60, 0.28, 0.45)],
+  engulf: [0.15, () => { tone("sine", 160, 70, 0.3, 0.4); tone("sine", 110, 240, 0.2, 0.25, 0.1); }],
+  hook: [0.15, () => tone("triangle", 200, 900, 0.18, 0.28)],
+  dash: [0.1, () => hiss("bandpass", 700, 2800, 0.14, 0.3)],
+  // 전투 결과
+  hit: [0.05, () => { tone("triangle", 230, 120, 0.06, 0.2); hiss("highpass", 2500, 2000, 0.03, 0.12); }],
+  crit: [0.06, () => { tone("square", 520, 180, 0.1, 0.17); hiss("highpass", 3000, 1500, 0.07, 0.22); }],
+  dull: [0.1, () => tone("sine", 140, 100, 0.06, 0.18)],
+  kill: [0.05, () => { tone("sine", 520, 90, 0.12, 0.28); hiss("lowpass", 1800, 300, 0.1, 0.18); }],
+  bigkill: [0.2, () => { tone("sine", 200, 35, 0.8, 0.6); hiss("lowpass", 4000, 120, 0.7, 0.45); }],
+  hurt: [0.1, () => { tone("sawtooth", 190, 70, 0.16, 0.26); hiss("lowpass", 900, 200, 0.12, 0.3); }],
+  foe: [0.12, () => tone("triangle", 330, 190, 0.1, 0.13)],
+  heal: [0.4, () => arp("sine", [76, 83], 0.07, 0.16, 0.18)],
+  pickup: [0.06, () => tone("sine", 880, 1320, 0.07, 0.13)],
+  // 진행/화면
+  click: [0.04, () => tone("sine", 660, 880, 0.05, 0.18)],
+  deny: [0.2, () => { tone("square", 160, 150, 0.09, 0.14); tone("square", 130, 120, 0.12, 0.14, 0.1); }],
+  wave: [0.5, () => arp("square", [57, 64, 69], 0.09, 0.2, 0.13)],
+  clear: [0.5, () => arp("triangle", [72, 76, 79, 84], 0.08, 0.22, 0.2)],
+  boss: [1, () => { tone("sawtooth", 70, 55, 1.2, 0.35); tone("sawtooth", 74, 58, 1.2, 0.3); hiss("lowpass", 300, 100, 1.2, 0.3); }],
+  intro: [0.5, () => { tone("sine", 90, 45, 0.5, 0.5); hiss("bandpass", 300, 2400, 0.6, 0.2); }],
+  fight: [0.5, () => { arp("square", [69, 76, 81], 0.03, 0.3, 0.12); hiss("highpass", 2000, 5000, 0.25, 0.2); }],
+  awaken: [1, () => { tone("sawtooth", 80, 420, 0.6, 0.28); hiss("bandpass", 200, 1800, 0.6, 0.3); }],
+  unlock: [0.5, () => arp("triangle", [76, 80, 83, 88, 92], 0.07, 0.35, 0.18, 0.7)],
+  win: [1, () => arp("square", [60, 64, 67, 72, 67, 72], 0.12, 0.3, 0.13)],
+  lose: [1, () => arp("sawtooth", [64, 60, 57, 52], 0.22, 0.45, 0.14)]
+};
+function sfx(name) {
+  const s = SFX[name];
+  if (!AC || !audioOn.sfx || !s || AC.state !== "running") return;
+  const now = AC.currentTime;
+  if (now - (sfxLast[name] ?? -9) < s[0]) return;
+  sfxLast[name] = now;
+  s[1]();
+}
+
+// 배경음악: 16분음표 단위 시퀀서. chords = 마디별 근음(MIDI), 모두 단/장 3화음
+const TRACKS = {
+  menu:  { bpm: 76,  chords: [[45, 3], [41, 4], [48, 4], [43, 4]], bass: [0],                   lead: [0, 6, 10],                 kick: [],             hat: [] },
+  wave:  { bpm: 112, chords: [[45, 3], [45, 3], [41, 4], [43, 4]], bass: [0, 3, 6, 8, 11, 14],  lead: [2, 5, 7, 10, 13, 15],      kick: [0, 8],         hat: [2, 6, 10, 14] },
+  boss:  { bpm: 128, chords: [[40, 3], [41, 4], [40, 3], [38, 3]], bass: [0, 2, 4, 6, 8, 10, 12, 14], lead: [0, 3, 6, 9, 12],     kick: [0, 4, 8, 12],  hat: [2, 6, 10, 14, 15] },
+  duel:  { bpm: 142, chords: [[45, 3], [43, 4], [41, 4], [40, 4]], bass: [0, 2, 3, 6, 8, 10, 11, 14], lead: [0, 2, 4, 7, 8, 10, 12, 15], kick: [0, 6, 8], hat: [0, 2, 4, 6, 8, 10, 12, 14] }
+};
+let trackName = "", mStep = 0, mNext = 0;
+function wantTrack() {
+  if (state === "menu") return "menu";
+  if (state !== "play") return "";
+  if (mode === "duel") return "duel";
+  return wave === MAX_WAVE ? "boss" : "wave";
+}
+function musicTick() {
+  if (!AC || AC.state !== "running") return;
+  const name = wantTrack();
+  if (name !== trackName) { trackName = name; mStep = 0; mNext = AC.currentTime + 0.08; }
+  const T = TRACKS[name];
+  if (!T) return;
+  const six = 60 / T.bpm / 4;
+  if (mNext < AC.currentTime) mNext = AC.currentTime + 0.05;
+  while (mNext < AC.currentTime + 0.18) {
+    if (audioOn.music) playStep(T, mStep, mNext, six);
+    mStep++; mNext += six;
+  }
+}
+function playStep(T, step, t, six) {
+  const i = step % 16, bar = Math.floor(step / 16), [root, third] = T.chords[bar % T.chords.length];
+  const notes = [0, third, 7, 12];
+  if (i === 0) for (const n of notes.slice(0, 3)) tone("sine", hz(root + 12 + n), hz(root + 12 + n), six * 16, 0.12, 0, musicBus, t, six * 4);
+  if (T.bass.includes(i)) tone("triangle", hz(root - 12), hz(root - 12), six * (T.bass.length === 1 ? 14 : 1.8), 0.38, 0, musicBus, t);
+  const li = T.lead.indexOf(i);
+  if (li >= 0) { const f = hz(root + 24 + notes[(li + bar) % 4]); tone("triangle", f, f, six * 2.5, 0.13, 0, musicBus, t); }
+  if (T.kick.includes(i)) tone("sine", 140, 45, 0.14, 0.5, 0, musicBus, t);
+  if (T.hat.includes(i)) hiss("highpass", 7000, 7000, 0.04, 0.12, 0, musicBus, t);
+}
+// 화면 상태 변화에 따른 소리
+let sndState = "menu", sndIntro = false;
+function audioWatch() {
+  if (state !== sndState) {
+    if (state === "win") sfx("win");
+    else if (state === "dead") sfx("lose");
+    sndState = state;
+    if (state !== "play") sndIntro = false;
+  }
+  const intro = state === "play" && mode === "duel" && !!duel && duel.intro > 0;
+  if (intro !== sndIntro) { if (state === "play") sfx(intro ? "intro" : "fight"); sndIntro = intro; }
+}
+
+// ============================================================ 메인 루프
+let last = performance.now();
+function frame(now) {
+  let dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  tGlobal += dt;
+  let sdt = dt;
+  if (hitstop > 0) { hitstop -= dt; if (!pvp) sdt = dt * 0.06; }
+  updateDebris(dt);
+  if (state === "play") updatePlay(sdt * ((mode === "duel" && duel && duel.end > 0) ? 0.3 : 1));
+  else if (state === "menu") {
+    camPos = lerpV(camPos, V(AW / 2, AH / 2), 1 - Math.exp(-4 * dt));
+    camZoom = lerp(camZoom, 1, 1 - Math.exp(-6 * dt));
+    camOff = V(0, 0); arena = null;
+  }
+  hurtFlash = Math.max(0, hurtFlash - dt * 2.2);
+  updateFx(sdt);
+  if (msgT > 0) msgT -= dt;
+  if (toast.t > 0) toast.t -= dt;
+  audioWatch();
+  render();
+  requestAnimationFrame(frame);
+}
+
+function updateDebris(dt) {
+  for (const d of debris) {
+    d.pos.x += d.vel.x * dt + brown(10, dt).x;
+    d.pos.y += d.vel.y * dt + brown(10, dt).y;
+    if (d.pos.x < 0) d.pos.x += AW; if (d.pos.x > AW) d.pos.x -= AW;
+    if (d.pos.y < 0) d.pos.y += AH; if (d.pos.y > AH) d.pos.y -= AH;
+  }
+  if (arena) for (const d of arenaDust) {
+    d.pos.x += d.vel.x * dt + brown(8, dt).x; d.pos.y += d.vel.y * dt + brown(8, dt).y;
+    if (d.pos.x < arena.x0) d.pos.x = arena.x1; if (d.pos.x > arena.x1) d.pos.x = arena.x0;
+    if (d.pos.y < arena.y0) d.pos.y = arena.y1; if (d.pos.y > arena.y1) d.pos.y = arena.y0;
+  }
+}
+
+function updatePlay(dt) {
+  if (mode === "duel" && duel.intro > 0) {
+    duel.intro -= dt; duelCam(dt); camOff = V(0, 0); P.memShow = P.mem;
+    if (pvp) pvpTick(dt);
+    return;
+  }
+  timePlay += dt;
+  calcMult();
+  updatePlayer(dt);
+  if (pvp) pvpStatus(dt);
+  if (state !== "play") return;
+  updateClouds(dt);
+  updateEnemies(dt);
+  updateProj(dt);
+  updateMinions(dt);
+  updateNutrients(dt);
+  updateZones(dt);
+  updateHazards(dt);
+  if (pvp) pvpTick(dt);
+  if (mode === "duel") { if (!pvp) updateDuel(dt); duelCam(dt); P.memShow = Math.max(P.mem, P.memShow - P.maxmem * 0.25 * dt); }
+  else { updateWaves(dt); checkConditions(); camPos = lerpV(camPos, P.pos, 1 - Math.exp(-7 * dt)); }
+  camOff = V(rf(-1, 1) * shake, rf(-1, 1) * shake);
+  shake *= Math.exp(-9 * dt);
+}
+
+function calcMult() {
+  let m = 1;
+  const id = P.c.id;
+  if (id === "neutro") m *= lerp(1.35, 0.6, clamp(P.life / NL(), 0, 1));
+  if (id === "deino" && inZone(P.pos)) m *= 1.4;
+  if (id === "pseudo") m *= mode === "duel" ? 1 + Math.min(minions.length * 0.09, 0.5) : 1 + Math.min(minions.length * 0.12, 1);
+  curMult = m;
+}
+function inZone(p) { return zones.some(z => dist(p, z.pos) < z.r); }
+
+// ============================================================ 플레이어
+function updatePlayer(dt) {
+  const c = P.c;
+  const wasHeld = P.held > 0;
+  for (const k of ["iframes", "shield", "frenzy", "spore", "root", "vuln", "slow", "regen_buff", "evade", "dash_t", "dash_cd", "lunge_t", "held", "dot", "cyst"]) P[k] = Math.max(0, P[k] - dt);
+  P.neckT = Math.max(0, P.neckT - dt);
+  { const tg = P.neckT > 0 ? P.neckX : 0; P.neck = lerp(P.neck, tg, 1 - Math.exp(-(tg > P.neck ? 38 : 7) * dt)); }
+  for (let i = 0; i < 3; i++) P.cd[i] = Math.max(0, P.cd[i] - dt);
+  P.life += dt;
+  if (wasHeld && P.held <= 0) {
+    for (const e of enemies) if ((e.boss || e.rival) && !e.dead) { e.grab_cd = 3; P.push = add(P.push, mul(nrm(sub(P.pos, e.pos)), 900)); }
+  }
+  if (P.spore_on && P.spore <= 0) {
+    P.spore_on = false; heal(25); P.slow = 0; showMsg("포자 발아 — 막 복구");
+  }
+  const wm = worldMouse();
+  const toM = sub(wm, P.pos);
+  if (len(toM) > 10) P.face = lerpAng(P.face, angOf(toM), 1 - Math.exp(-20 * dt));
+  const aim = fromAng(P.face);
+  let mv = V(0, 0);
+  if (key("KeyA", "ArrowLeft")) mv.x -= 1;
+  if (key("KeyD", "ArrowRight")) mv.x += 1;
+  if (key("KeyW", "ArrowUp")) mv.y -= 1;
+  if (key("KeyS", "ArrowDown")) mv.y += 1;
+  if (len(mv) > 0) mv = nrm(mv);
+  P.mv = mv;
+  let sp = c.speed;
+  if (P.frenzy > 0) sp *= 1.5;
+  if (P.slow > 0) sp *= 0.6;
+  if (P.held > 0) sp *= 0.3;
+  if (c.id === "neutro") sp *= lerp(1.15, 0.75, clamp(P.life / NL(), 0, 1));
+  if (P.root > 0 || P.spore > 0) sp = 0;
+  if (P.lunge_t > 0) {
+    P.pos = add(P.pos, mul(P.lunge_dir, P.lunge_s.spd * dt));
+    if (Math.random() < 0.6) addPart(P.pos, c.color, 40);
+    for (const e of enemies) {
+      if (e.dead || P.lunge_hit.includes(e.id)) continue;
+      if (dist(P.pos, e.pos) < P.r + e.r + 3) { P.lunge_hit.push(e.id); lungeHitFx(e, P.lunge_s); }
+    }
+  } else if (P.dash_t > 0) {
+    P.pos = add(P.pos, mul(P.dash_dir, 820 * dt));
+    if (Math.random() < 0.7) addPart(P.pos, c.color, 30);
+  } else {
+    P.vel = lerpV(P.vel, mul(mv, sp), 1 - Math.exp(-22 * dt));
+    P.pos = add(P.pos, mul(P.vel, dt));
+  }
+  P.pos = add(P.pos, mul(P.push, dt));
+  P.push = mul(P.push, Math.exp(-8 * dt));
+  P.pos = add(P.pos, brown(7, dt));
+  boundPos(P.pos, 30);
+  let rg = c.regen;
+  if (P.spore > 0) rg *= 3;
+  P.atp = Math.min(P.maxatp, P.atp + rg * dt);
+  if (c.id === "deino") P.mem = Math.min(P.maxmem, P.mem + 1.5 * dt * hpk);
+  if (P.regen_buff > 0) P.mem = Math.min(P.maxmem, P.mem + 9 * dt * hpk);
+  if (c.id === "neutro" && P.life > NL()) hurt(4 * dt * hpk, true);
+  if (P.dot > 0) hurt(5 * dt, true);
+  if (P.infect > 0) {
+    P.infect -= dt; hurt(3 * dt, true, "phage");
+    if (Math.random() < 0.3) addPart(P.pos, col(0.5, 1, 0.4), 50);
+    if (P.infect <= 0) playerLysis();
+  }
+  if (P.spore <= 0) {
+    const want = [key("KeyJ") || mouse.l, key("KeyK") || mouse.r, key("KeyL", "KeyE")];
+    for (let i = 0; i < 3; i++) if (want[i]) useSkill(i);
+  }
+  const d = key("Space", "ShiftLeft", "ShiftRight");
+  if (d && !prevDash) tryDash();
+  prevDash = d;
+}
+
+function tryDash() {
+  if (P.spore > 0 || P.cyst > 0 || P.dash_cd > 0 || P.atp < 16) return;
+  P.atp -= 16; P.dash_cd = 0.8; P.dash_t = 0.16; sfx("dash");
+  P.dash_dir = len(P.mv) > 0.1 ? P.mv : fromAng(P.face);
+  P.evade = 0.14;
+  if (P.held > 0) {
+    P.held = 0; P.iframes = 0.5;
+    for (const e of enemies) if (e.boss || e.rival) e.grab_cd = 3;
+    showMsg("뿌리쳤다!");
+  }
+  burst(P.pos, P.c.color, 8, 120);
+}
+
+function heal(a) {
+  a *= hpk;
+  sfx("heal");
+  P.mem = Math.min(P.maxmem, P.mem + a);
+  addText(add(P.pos, V(0, -P.r - 14)), "+" + Math.floor(a), col(0.5, 1, 0.6));
+}
+
+// 플레이어 내성 (그람 구분 · 개별 특성). 상대 공격의 tag에 곱해진다.
+const PGRAM = { nema: "euk", bacillus: "pos", deino: "pos", strepto: "pos", vibrio: "neg", pseudo: "neg", bdello: "neg", phage: "virus", amoeba: "euk", macro: "euk", dileptus: "euk", neutro: "euk", lacry: "euk" };
+const PGRES = { pos: { invade: 0.1, pierce: 0.75 }, euk: { phage: 0, invade: 0, antibiotic: 0.5, toxin: 0.85, pierce: 0.85 }, virus: { phage: 0, invade: 0, antibiotic: 0 }, neg: {} };
+const PUNI = { nema: { antibiotic: 0.4, toxin: 0.3, pierce: 0.7 }, bacillus: { antibiotic: 0.5, toxin: 0.8 }, deino: { radiation: 0, ros: 0.5, antibiotic: 0.8 } };
+function pres(tag) {
+  if (!tag) return 1;
+  const id = P.c.id;
+  if (pvp) return pvpRes(id)[tag] ?? 1;
+  return (PGRES[PGRAM[id]]?.[tag] ?? 1) * (PUNI[id]?.[tag] ?? 1);
+}
+
+function hurt(amount, dot = false, tag = "") {
+  if (state !== "play") return false;
+  if (duel && duel.end > 0) return false;
+  if (P.spore > 0 || P.evade > 0) return false;
+  if (!dot && !pvp && P.iframes > 0) return false; // 대전에서는 연속타가 모두 들어감 (원래 내 공격이 AI에게 들어가던 방식)
+  const rs = pres(tag);
+  let a = amount * rs;
+  if (rs <= 0) { if (!dot) addText(add(P.pos, V(0, -P.r - 14)), "면역", col(0.7, 0.9, 1)); return false; }
+  if (P.shield > 0) a *= 1 - P.shield_red;
+  if (P.biofilm) a *= 0.4;
+  if (P.vuln > 0) a *= 1.4;
+  if (P.mark > 0) a *= 1.3;
+  P.mem -= a;
+  if (runStats) runStats.dmgTaken += a;
+  if (!dot) {
+    P.iframes = 0.3; sfx("hurt");
+    shake = Math.max(shake, Math.min(a * 0.8, 7));
+    burst(P.pos, col(1, 0.3, 0.3), 6, 140);
+    addText(add(P.pos, V(0, -P.r - 14)), "-" + Math.round(a), col(1, 0.45, 0.45));
+    if (mode === "duel") { hitstop = Math.max(hitstop, Math.min(0.02 + a * 0.0025, 0.07)); hurtFlash = Math.min(1, hurtFlash + 0.25 + a / (P.maxmem * 0.15)); }
+  }
+  if (P.mem <= 0) {
+    P.mem = 0; state = "dead"; finishRun();
+    if (pvp) { peer({ k: "s", x: mx(P.pos.x), y: P.pos.y, vx: 0, vy: 0, face: mang(P.face), hp: 0 }); wsSend({ t: "dead" }); }
+    burst(P.pos, P.c.color, 40, 300);
+    shake = 12;
+  }
+  return true;
+}
+
+function playerLysis() {
+  const a = P.infectDmg || 30;
+  burst(P.pos, col(0.5, 1, 0.4), 30, 280);
+  addFx("ring", P.pos, 0, 90, 0, col(0.5, 1, 0.4), 0.4);
+  addText(add(P.pos, V(0, -P.r - 30)), "용균!", col(0.6, 1, 0.45), 20);
+  shake = Math.max(shake, 6);
+  hurt(a, true, "phage");
+}
+
+// ============================================================ 스킬
+function useSkill(i) {
+  const s = P.c.skills[i];
+  if (P.cd[i] > 0 || P.atp < s.cost) return;
+  if (P.lunge_t > 0) return;
+  const aim = fromAng(P.face);
+  let ok = false;
+  switch (s.kind) {
+    case "lunge": ok = skLunge(s, aim); break;
+    case "arc": ok = skArc(s); break;
+    case "proj": ok = skProj(s); break;
+    case "cloud": ok = skCloud(s, aim); break;
+    case "nova": ok = skNova(s); break;
+    case "buff": ok = skBuff(s); break;
+    case "dashi": ok = skDashi(aim); break;
+    case "summon": ok = skSummon(s); break;
+    case "lyse": ok = skLyse(); break;
+    case "swallow": ok = skSwallow(s); break;
+    case "engulf": ok = skEngulf(s); break;
+    case "hook": ok = skHook(s); break;
+  }
+  if (ok) {
+    sfx(s.kind);
+    P.atp -= s.cost;
+    P.cd[i] = s.cd * (P.frenzy > 0 ? 0.5 : 1);
+    if (P.c.id === "lacry" && i < 2) { P.neckT = i === 0 ? 0.32 : 0.45; P.neckX = i === 1 ? 1.12 : 1; }
+    if (s.root !== undefined) P.root = s.root;
+    if (s.vuln !== undefined) P.vuln = s.vuln;
+  }
+}
+
+function knock(e, dir, force) { e.push = add(e.push, mul(nrm(dir), force * (e.kbMul ?? 1) / Math.max(e.r / 12, 0.6))); }
+
+// 상대(결투) 마비: 내성 배율 + 연속 마비 방지(저항 시간)
+function paralyze(e, t) {
+  if (e.remote) { peer({ k: "para", t }); return false; }
+  if (e.rival) {
+    if (e.ccGrace > 0) { addText(add(e.pos, V(0, -e.r - 22)), "저항", col(0.7, 0.7, 0.7)); return false; }
+    t *= e.cc;
+    if (t < 0.12) { addText(add(e.pos, V(0, -e.r - 22)), "저항", col(0.7, 0.7, 0.7)); return false; }
+    e.ccGrace = t + 1.1;
+  }
+  e.status.paralyzed = Math.max(e.status.paralyzed, t * (e.boss ? 0.3 : 1));
+  return true;
+}
+
+function skLunge(s, aim) {
+  P.lunge_t = s.dur; P.lunge_dir = aim; P.lunge_s = s; P.lunge_hit = [];
+  burst(P.pos, P.c.color, 6, 120);
+  return true;
+}
+function lungeHitFx(e, s) {
+  dmgEnemy(e, s.dmg * curMult, s.tag);
+  if (e.dead) return;
+  if (s.fx === "invade") {
+    if (e.remote) peer({ k: "invade" });
+    else if (e.gram === "neg" && (e.res.invade ?? 1) >= 0.5) {
+      e.status.invaded = 4;
+      addText(add(e.pos, V(0, -e.r - 22)), "침투!", col(1, 0.7, 0.3));
+    }
+  } else if (s.fx === "infect") {
+    if (e.remote) peer({ k: "infect", dmg: 55 * curMult });
+    else if ((e.res.phage ?? 1) > 0 && e.status.infected <= 0) {
+      e.status.infected = 3.2;
+      addText(add(e.pos, V(0, -e.r - 22)), "감염!", col(0.5, 1, 0.4));
+    }
+  }
+  knock(e, sub(e.pos, P.pos), 200);
+  burst(e.pos, P.c.color, 5, 130);
+}
+function skArc(s) {
+  const half = s.half * PI / 180;
+  for (const e of enemies) {
+    if (e.dead || e.status.engulf > 0) continue;
+    const d = dist(P.pos, e.pos);
+    if (d > s.reach + e.r) continue;
+    const a = Math.abs(angDiff(P.face, angOf(sub(e.pos, P.pos))));
+    if (a <= half + Math.asin(clamp(e.r / Math.max(d, 1), 0, 1))) {
+      dmgEnemy(e, s.dmg * curMult, s.tag);
+      if (e.dead) continue;
+      if ((s.knock ?? 0) > 0) knock(e, sub(e.pos, P.pos), s.knock);
+      if (s.para !== undefined && (e.res[s.tag] ?? 1) > 0.3) {
+        if (paralyze(e, s.para)) addText(add(e.pos, V(0, -e.r - 22)), "마비!", col(1, 0.9, 0.4));
+      }
+      burst(e.pos, P.c.color, 4, 110);
+    }
+  }
+  if (s.half <= 12) addFx("line", P.pos, P.face, s.reach, 0, P.c.color, 0.18);
+  else addFx("arc", P.pos, P.face, s.reach, half, P.c.color, 0.18);
+  return true;
+}
+function skProj(s) {
+  const n = s.n, spread = s.spread * PI / 180;
+  for (let i = 0; i < n; i++) {
+    let a = P.face;
+    if (n > 1) a = s.spread >= 360 ? P.face + TAU * i / n : P.face - spread * 0.5 + spread * i / (n - 1);
+    const dir = fromAng(a);
+    pproj.push({ pos: add(P.pos, mul(dir, P.r)), vel: mul(dir, s.spd), dmg: s.dmg, tag: s.tag, r: s.r, life: s.life, pierce: s.pierce ?? false, hit: [], col: P.c.color, burst: s.burst ?? null, para: s.para ?? 0 });
+  }
+  return true;
+}
+function skCloud(s, aim) {
+  addCloud(add(P.pos, mul(aim, s.ahead ?? 0)), s.r, s.life, s.dps ?? 0, s.tag ?? "physical", s.slow ?? 0, P.c.color, s.shield ?? false);
+  return true;
+}
+function skNova(s) {
+  for (const e of enemies) {
+    if (e.dead || e.status.engulf > 0) continue;
+    if (dist(P.pos, e.pos) < s.r + e.r) {
+      if (s.dmg > 0) dmgEnemy(e, s.dmg * curMult, s.tag);
+      if (e.dead) continue;
+      if (s.knock > 0) knock(e, sub(e.pos, P.pos), s.knock);
+      if (s.fx === "mark" && e.remote) peer({ k: "mark" });
+      else if (s.fx === "mark") { e.status.marked = 6; addText(add(e.pos, V(0, -e.r - 22)), "표식", col(1, 0.8, 0.4)); }
+    }
+  }
+  addFx("ring", P.pos, 0, s.r, 0, P.c.color, 0.35);
+  shake = Math.max(shake, 3);
+  burst(P.pos, P.c.color, 14, 220);
+  return true;
+}
+function skBuff(s) {
+  switch (s.fx) {
+    case "frenzy": P.frenzy = s.dur; showMsg("사냥 광란!"); break;
+    case "shield": P.shield = s.dur; P.shield_red = s.red; break;
+    case "cyst": P.shield = s.dur; P.shield_red = s.red; P.regen_buff = s.dur; P.root = s.dur; P.cyst = s.dur; P.vel = V(0, 0); showMsg("포낭 형성 — 이동 불가"); break;
+    case "spore": P.spore = s.dur; P.spore_on = true; P.vel = V(0, 0); showMsg("포자 변신 — 3초 무적"); break;
+    case "regen": P.regen_buff = s.dur; break;
+  }
+  return true;
+}
+function skDashi(aim) {
+  P.dash_dir = len(P.mv) > 0.1 ? P.mv : aim;
+  P.dash_t = 0.2; P.evade = 0.25;
+  burst(P.pos, P.c.color, 8, 130);
+  return true;
+}
+function skSummon(s) {
+  const cap = mode === "duel" ? 4 : 10;
+  if (minions.length >= cap) { showMsg("군집이 가득 찼습니다"); return false; }
+  for (let i = 0; i < s.n; i++) {
+    if (minions.length >= cap) break;
+    minions.push({ pos: add(P.pos, mul(fromAng(rf(0, TAU)), 30)), life: mode === "duel" ? 10 : 16, cd: 0, ang: 0 });
+  }
+  addFx("ring", P.pos, 0, 70, 0, P.c.color, 0.3);
+  showMsg("쿼럼 센싱 — 군집 " + minions.length);
+  return true;
+}
+function skLyse() {
+  let n = 0;
+  for (const e of enemies.slice()) {
+    if (!e.dead && e.status.infected > 0 && dist(P.pos, e.pos) < 800) { n++; lyse(e); }
+  }
+  if (n === 0) { showMsg("감염된 숙주가 없습니다"); return false; }
+  return true;
+}
+function lyse(e) {
+  if (e.dead) return;
+  if (e.remote) { peer({ k: "lyse" }); e.status.infected = 0; return; }
+  e.status.infected = 0;
+  burst(e.pos, col(0.5, 1, 0.4), 28, 260);
+  addFx("ring", e.pos, 0, 120, 0, col(0.5, 1, 0.4), 0.35);
+  shake = Math.max(shake, 3);
+  for (const o of enemies) {
+    if (o.dead || o.id === e.id) continue;
+    if (dist(o.pos, e.pos) < 120 + o.r) {
+      dmgEnemy(o, 40 * curMult, "phage");
+      if (!o.dead && !o.remote && (o.res.phage ?? 1) > 0 && o.status.infected <= 0) o.status.infected = 1.8;
+    }
+  }
+  if (e.rival) { dmgEnemy(e, 55 * curMult, "phage"); return; }
+  e.hp = 0;
+  killEnemy(e);
+}
+function skSwallow(s) {
+  let best = null, bd = 1e9;
+  for (const e of enemies) {
+    if (e.dead || e.status.paralyzed <= 0) continue;
+    const d = dist(P.pos, e.pos);
+    if (d < P.r + e.r + s.reach && d < bd) { bd = d; best = e; }
+  }
+  if (!best) { showMsg("마비된 먹이가 필요합니다"); return false; }
+  if (best.r <= (s.maxr ?? 34)) { dmgEnemy(best, (s.dmg ?? 140) * curMult, "engulf"); heal(s.heal ?? 18); }
+  else { dmgEnemy(best, 45 * curMult, "engulf"); addText(add(best.pos, V(0, -best.r - 22)), "너무 크다", col(0.8, 0.8, 0.8)); }
+  addFx("ring", best.pos, 0, 50, 0, P.c.color, 0.25);
+  return true;
+}
+function skEngulf(s) {
+  let cnt = 0;
+  for (const e of enemies) if (!e.dead && e.status.engulf > 0) cnt++;
+  if (cnt >= s.max) return false;
+  let best = null, bd = 1e9;
+  for (const e of enemies) {
+    if (e.dead || e.status.engulf > 0 || e.r > s.max_r) continue;
+    const d = dist(P.pos, e.pos);
+    if (d > P.r + e.r + s.reach) continue;
+    const a = Math.abs(angDiff(P.face, angOf(sub(e.pos, P.pos))));
+    if (a > s.half * PI / 180 + 0.2) continue;
+    if (d < bd) { bd = d; best = e; }
+  }
+  if (!best) return false;
+  if (best.rival && ((best.engMul ?? 1) <= 0 || best.ccGrace > 0)) { showMsg(best.ccGrace > 0 ? "아직 저항 중이다!" : "격차가 너무 크다 — 삼킬 수 없다"); return false; }
+  if (best.remote) { peer({ k: "grab", t: s.hold, dps: s.dps * curMult, tag: s.tag }); return true; }
+  best.status.engulf = s.hold * (best.rival ? best.cc : 1); best.eng_dps = s.dps; best.eng_tag = s.tag;
+  addText(add(best.pos, V(0, -best.r - 22)), "삼킴!", col(1, 0.8, 0.6));
+  return true;
+}
+function skHook(s) {
+  let best = null, bd = 1e9;
+  for (const e of enemies) {
+    if (e.dead || e.r > 40 || e.status.engulf > 0) continue;
+    const d = dist(P.pos, e.pos);
+    if (d > s.reach + e.r) continue;
+    const a = Math.abs(angDiff(P.face, angOf(sub(e.pos, P.pos))));
+    if (a > s.half * PI / 180 + 0.1) continue;
+    if (d < bd) { bd = d; best = e; }
+  }
+  if (!best) { showMsg("당길 대상이 없습니다"); return false; }
+  dmgEnemy(best, 6 * curMult, "pierce");
+  if (!best.dead) {
+    best.push = add(best.push, mul(nrm(sub(P.pos, best.pos)), s.pull * (best.kbMul ?? 1) / Math.max(best.r / 12, 0.6)));
+    paralyze(best, 0.8);
+  }
+  addFx("line", P.pos, angOf(sub(best.pos, P.pos)), bd, 0, P.c.color, 0.25);
+  return true;
+}
+
+// ============================================================ 적
+function makeEnemy(type, pos) {
+  const d = ENEMY[type];
+  const e = {
+    id: nextId++, type, pos, push: V(0, 0), hp: d.hp, maxhp: d.hp, r: d.r, speed: d.speed, gram: d.gram, res: d.res,
+    dmg: d.dmg, hit_cd: 0.6, hit_rate: d.rate, ai: d.ai, color: d.color, name: d.name, style: d.style,
+    heading: rf(0, TAU), tumble: rf(0.2, 1.2), off: 0, side: Math.random() < 0.5 ? 1 : -1, turn: d.turn, kb: d.kb, slow_f: 1,
+    status: { invaded: 0, infected: 0, paralyzed: 0, marked: 0, engulf: 0 },
+    dead: false, acc: 0, acc_t: 0, last_m: 1, flash: 0, fire_cd: rf(1, 2.5), dash_cd: rf(1, 3), dash_t: 0, dash_dir: V(1, 0),
+    boss: !!d.boss, bstate: "chase", bt: 3, dir: V(1, 0), grab_cd: 0, eng_dps: 0, eng_tag: "digest",
+    rival: !!d.rival, special: d.special || null, proj: d.proj || null, onhit: d.onhit || null, keep: d.keep || 0,
+    sp_t: rf(3, 5), guard: 0, nova_t: 0, last_tag: ""
+  };
+  return e;
+}
+function randSpawn() {
+  for (let i = 0; i < 25; i++) {
+    const p = V(rf(80, AW - 80), rf(80, AH - 80));
+    if (dist(p, P.pos) > 650) return p;
+  }
+  return V(100, 100);
+}
+
+function dmgEnemy(e, amount, tag, quiet = false) {
+  if (e.dead) return;
+  if (e.remote) { netDamage(amount, tag, quiet); return; }
+  if (e.rival && e.evade > 0 && !quiet) {
+    if (!(e.evTxt > 0)) { e.evTxt = 0.3; addText(add(e.pos, V(0, -e.r - 14)), "회피!", col(0.7, 0.9, 1)); }
+    return;
+  }
+  let m = e.res[tag] ?? 1;
+  if (e.status.marked > 0) m *= 1.3;
+  if (e.guard > 0) m *= 0.4;
+  if (e.rival) {
+    if (e.shieldT > 0) m *= 1 - e.shieldRed;
+    if (e.biofilm) m *= 0.4;
+    if (e.vuln > 0) m *= 1.4;
+    m *= 1 - e.red;
+  }
+  e.last_tag = tag;
+  if (!quiet) sfx(m < 0.35 ? "dull" : m > 1.1 ? "crit" : "hit");
+  const d = amount * m;
+  e.hp -= d; e.flash = 0.1; e.last_m = m;
+  if (quiet) {
+    e.acc += d;
+    if (e.acc_t <= 0) {
+      if (e.acc >= 1) {
+        let sx = String(Math.round(e.acc));
+        if (m < 0.35) sx += " 저항";
+        addText(add(e.pos, V(rf(-8, 8), -e.r - 10)), sx, m < 0.35 ? col(0.7, 0.7, 0.7) : col(1, 0.85, 0.5), 14);
+      }
+      e.acc = 0; e.acc_t = 0.6;
+    }
+  } else {
+    let sx = String(Math.round(d)), c = col(1, 1, 1);
+    if (m <= 0) { sx = "면역"; c = col(0.6, 0.6, 0.6); }
+    else if (m < 0.35) { sx += " 저항"; c = col(0.7, 0.7, 0.7); }
+    else if (m > 1.1) { sx += "!"; c = col(1, 0.7, 0.3); }
+    addText(add(e.pos, V(rf(-8, 8), -e.r - 10)), sx, c);
+  }
+  if (e.rival && !quiet && d >= 6) { hitstop = Math.max(hitstop, Math.min(0.06, d * 0.003)); shake = Math.max(shake, Math.min(d * 0.12, 4)); }
+  if (e.hp <= 0) killEnemy(e);
+}
+
+function killEnemy(e) {
+  if (e.dead) return;
+  e.dead = true; kills++;
+  sfx(e.boss || e.rival ? "bigkill" : "kill");
+  if (runStats && mode === "wave") {
+    runStats.kills++;
+    runStats.gram[e.gram] = (runStats.gram[e.gram] || 0) + 1;
+    runStats.type[e.type] = (runStats.type[e.type] || 0) + 1;
+    if (e.last_tag) runStats.tag[e.last_tag] = (runStats.tag[e.last_tag] || 0) + 1;
+  }
+  burst(e.pos, e.color, e.boss ? 60 : 16, e.boss ? 320 : 170);
+  shake = Math.max(shake, e.boss ? 12 : 2.5);
+  if (!e.owner && !e.rival) for (let i = ri(1, 2); i > 0; i--) nutrients.push({ pos: add(e.pos, V(rf(-10, 10), rf(-10, 10))), val: 6 });
+  if (e.status.invaded > 0) {
+    heal(10); P.atp = Math.min(P.maxatp, P.atp + 15);
+    addText(add(e.pos, V(0, -e.r - 24)), "숙주 증식!", col(1, 0.7, 0.3));
+  }
+  if (e.status.engulf > 0) {
+    heal(8); P.atp = Math.min(P.maxatp, P.atp + 10);
+    addText(add(e.pos, V(0, -e.r - 24)), "소화 완료", col(1, 0.85, 0.6));
+  }
+  if (P.c.id === "neutro") P.life = Math.max(0, P.life - 2);
+  if (e.boss || e.rival) P.held = 0;
+  if (e.rival && duel && duel.end <= 0) {
+    duel.end = 0.55; duel.focus = V(e.pos.x, e.pos.y);
+    hitstop = Math.max(hitstop, 0.16); shake = 14;
+    burst(e.pos, e.color, 70, 420); burst(e.pos, col(1, 1, 1), 24, 300);
+    addFx("ring", e.pos, 0, 220, 0, e.color, 0.6);
+    P.infect = 0;
+  }
+}
+
+function updateEnemies(dt) {
+  const pp = P.pos;
+  for (const e of enemies) {
+    if (e.dead || e.remote) continue;
+    if (e.ttl !== undefined) { e.ttl -= dt; if (e.ttl <= 0) { e.dead = true; burst(e.pos, e.color, 8, 120); continue; } }
+    const st = e.status;
+    e.hit_cd = Math.max(0, e.hit_cd - dt);
+    e.acc_t -= dt; e.flash = Math.max(0, e.flash - dt);
+    e.grab_cd = Math.max(0, e.grab_cd - dt);
+    e.fire_cd -= dt; e.dash_cd -= dt;
+    e.guard = Math.max(0, e.guard - dt);
+    if (st.invaded > 0) { dmgEnemy(e, 7 * dt, "invade", true); if (e.dead) continue; }
+    if (st.infected > 0) { dmgEnemy(e, 3 * dt, "phage", true); if (e.dead) continue; }
+    const wasInf = st.infected > 0, wasEng = st.engulf > 0;
+    for (const k of Object.keys(st)) st[k] = Math.max(0, st[k] - dt);
+    if (wasInf && st.infected <= 0) { lyse(e); continue; }
+    if (st.engulf > 0) {
+      if (e.rival) { e.act = null; e.lunge = null; }
+      const tgt = add(P.pos, mul(fromAng(P.face), P.r * 0.4));
+      e.pos = lerpV(e.pos, tgt, 1 - Math.exp(-16 * dt));
+      dmgEnemy(e, e.eng_dps * dt * curMult, e.eng_tag, true);
+      continue;
+    }
+    if (wasEng) {
+      if (e.rival) e.ccGrace = Math.max(e.ccGrace, 1.5);
+      e.push = add(e.push, mul(nrm(sub(e.pos, P.pos)), 900 / Math.max(e.r / 12, 0.6)));
+      addText(add(e.pos, V(0, -e.r - 22)), "소화 실패!", col(0.8, 0.8, 0.8));
+    }
+    if (e.rival) { rivalStep(e, dt); continue; }
+    const to = sub(pp, e.pos);
+    let distv = len(to);
+    let spd = e.speed * e.slow_f;
+    e.slow_f = 1;
+    if (st.infected > 0) spd *= 0.7;
+    const busy = st.paralyzed > 0;
+    if (!busy) {
+      let tang = angOf(to);
+      if (e.ai === "run" || e.ai === "spit") {
+        e.tumble -= dt;
+        if (e.tumble <= 0) { e.tumble = rf(0.7, 1.6); e.off = rf(-1, 1) * 75 * PI / 180; }
+        if (distv > 140 || e.ai === "spit") tang += e.off * (e.ai === "spit" ? 0.6 : 1);
+      }
+      if (e.ai === "spit") {
+        const keep = e.keep || 360;
+        const pj = e.proj || { spd: 250, dmg: 8, r: 6, cd: 2.4, life: 2.6 };
+        if (distv < keep * 0.64) tang += PI;
+        else if (distv < keep) { tang += PI * 0.5 * e.side; spd *= 0.6; }
+        if (e.fire_cd <= 0 && distv < (e.keep ? e.keep + 240 : 560)) {
+          e.fire_cd = pj.cd;
+          eproj.push({ pos: V(e.pos.x, e.pos.y), vel: mul(nrm(to), pj.spd), dmg: pj.dmg, r: pj.r, life: pj.life });
+        }
+      }
+      if (e.special) {
+        e.sp_t -= dt;
+        if (e.special === "summon" && e.sp_t <= 0) {
+          e.sp_t = 7.5;
+          for (let i = 0; i < 2; i++) spawnQueue.push(makeEnemy("ecoli", add(e.pos, mul(fromAng(rf(0, TAU)), e.r + 18))));
+          addFx("ring", e.pos, 0, 60, 0, e.color, 0.3);
+        }
+        if (e.special === "cloud" && e.sp_t <= 0) { e.sp_t = 5.5; hazards.push({ pos: V(e.pos.x, e.pos.y), r: 85, life: 4.5, max: 4.5 }); }
+        if (e.special === "guard" && e.sp_t <= 0) { e.sp_t = 9; e.guard = 3; addText(add(e.pos, V(0, -e.r - 24)), "막 경화", col(0.6, 0.9, 1)); }
+        if (e.special === "nova") {
+          if (e.nova_t > 0) {
+            e.nova_t -= dt;
+            if (e.nova_t <= 0) {
+              addFx("ring", e.pos, 0, 140, 0, col(1, 0.5, 0.4), 0.35);
+              shake = Math.max(shake, 4);
+              if (dist(e.pos, P.pos) < 140 + P.r) { hurt(18); P.push = add(P.push, mul(nrm(sub(P.pos, e.pos)), 700)); }
+            }
+          } else if (e.sp_t <= 0 && distv < 220) { e.sp_t = 6; e.nova_t = 0.7; }
+        }
+      }
+      if (e.ai === "boss") {
+        e.bt -= dt;
+        if (e.bstate === "chase") {
+          e.heading = lerpAng(e.heading, tang, 1 - Math.exp(-3 * dt));
+          e.pos = add(e.pos, mul(fromAng(e.heading), spd * dt));
+          if (e.bt <= 0 && distv < 650) { e.bstate = "tele"; e.bt = 0.8; e.dir = nrm(to); }
+        } else if (e.bstate === "tele") {
+          e.dir = nrm(lerpV(e.dir, nrm(to), 1 - Math.exp(-4 * dt)));
+          e.heading = angOf(e.dir);
+          if (e.bt <= 0) { e.bstate = "dash"; e.bt = 0.5; }
+        } else {
+          e.pos = add(e.pos, mul(e.dir, 560 * dt));
+          if (e.bt <= 0) { e.bstate = "chase"; e.bt = e.hp > e.maxhp * 0.5 ? 3 : 2; }
+        }
+        if (e.hp < e.maxhp * 0.5 && e.dash_cd <= 0) {
+          e.dash_cd = 9;
+          for (let i = 0; i < 3; i++) spawnQueue.push(makeEnemy("ecoli", add(e.pos, mul(fromAng(rf(0, TAU)), e.r + 20))));
+          showMsg("아메바가 세균을 토해낸다!");
+        }
+        if (P.held > 0 && P.held_by === e.id) {
+          hurt(14 * dt, true);
+          P.pos = lerpV(P.pos, e.pos, 1 - Math.exp(-2 * dt));
+        }
+      } else if (e.ai === "dart" && e.dash_t > 0) {
+        e.dash_t -= dt;
+        e.pos = add(e.pos, mul(e.dash_dir, 560 * dt));
+        e.heading = angOf(e.dash_dir);
+      } else {
+        if (e.ai === "dart" && e.dash_cd <= 0 && distv < 480) { e.dash_t = 0.35; e.dash_dir = nrm(to); e.dash_cd = 3.2; }
+        e.heading = lerpAng(e.heading, tang, 1 - Math.exp(-e.turn * dt));
+        e.pos = add(e.pos, mul(fromAng(e.heading), spd * dt));
+      }
+    }
+    e.pos = add(e.pos, mul(e.push, dt));
+    e.push = mul(e.push, Math.exp(-8 * dt));
+    e.pos = add(e.pos, brown(12, dt));
+    boundPos(e.pos, 20);
+    distv = dist(e.pos, pp);
+    if (!busy && distv < e.r + P.r + 2) {
+      if (e.boss) {
+        if (P.held <= 0 && e.grab_cd <= 0 && e.bstate !== "tele") {
+          P.held = 3; P.held_by = e.id;
+          showMsg("아메바에게 붙잡혔다! Space로 뿌리쳐라");
+        }
+      } else if (e.hit_cd <= 0) {
+        hurt(e.dmg);
+        e.hit_cd = e.hit_rate;
+        P.push = add(P.push, mul(nrm(sub(pp, e.pos)), e.kb));
+        if (e.type === "staph") P.slow = 1.5;
+        if (e.type === "cilia") shake = Math.max(shake, 4);
+        if (e.onhit) {
+          if (e.onhit.slow) P.slow = Math.max(P.slow, e.onhit.slow);
+          if (e.onhit.root) P.root = Math.max(P.root, e.onhit.root);
+          if (e.onhit.dot) P.dot = Math.max(P.dot, e.onhit.dot);
+        }
+      }
+    }
+  }
+  const n = enemies.length;
+  for (let i = 0; i < n; i++) {
+    const a = enemies[i];
+    if (a.dead || a.status.engulf > 0) continue;
+    for (let j = i + 1; j < n; j++) {
+      const b = enemies[j];
+      if (b.dead || b.status.engulf > 0) continue;
+      const dv = sub(a.pos, b.pos), l = len(dv), mn = a.r + b.r;
+      if (l < mn && l > 0.01) {
+        const ps = mul(dv, (mn - l) * 0.5 / l);
+        if (a.boss) b.pos = sub(b.pos, mul(ps, 2));
+        else if (b.boss) a.pos = add(a.pos, mul(ps, 2));
+        else { a.pos = add(a.pos, ps); b.pos = sub(b.pos, ps); }
+      }
+    }
+  }
+  for (const q of spawnQueue) enemies.push(q);
+  spawnQueue = [];
+  enemies = enemies.filter(x => !x.dead);
+}
+
+// ============================================================ 1:1 결투 시스템 (등급 격차 · 상대 AI)
+const NL = () => (mode === "duel" ? 110 : 70); // 호중구 수명(초): 결투는 체력 3배라 길어지므로 110초
+const TIER_RANK = { C: 0, B: 1, A: 2, S: 3, SS: 4 };
+// 등급 격차(상대 등급 − 내 등급)별 보정. 두 등급 이상은 "해볼 수 없다"는 느낌이 들도록 수치·AI·내성을 모두 끌어올린다.
+const GAPT = {
+  "-3": { hp: 0.5, dmg: 0.5, spd: 0.85, cd: 1.6, iq: 0.3, red: 0, cc: 1.4, kb: 1.3, regen: 0.8, stars: 1, label: "압도적 우위", col: "#8fe3b0" },
+  "-2": { hp: 0.62, dmg: 0.62, spd: 0.88, cd: 1.4, iq: 0.38, red: 0, cc: 1.3, kb: 1.2, regen: 0.85, stars: 1, label: "큰 우위", col: "#8fe3b0" },
+  "-1": { hp: 0.8, dmg: 0.8, spd: 0.94, cd: 1.15, iq: 0.55, red: 0, cc: 1.1, kb: 1.1, regen: 0.95, stars: 1, label: "우위", col: "#a7e68f" },
+  "0": { hp: 1, dmg: 1, spd: 1, cd: 1, iq: 0.7, red: 0, cc: 1, kb: 1, regen: 1, stars: 2, label: "대등한 승부", col: "#d7f1f5" },
+  "1": { hp: 1.8, dmg: 1.55, spd: 1.1, cd: 0.74, iq: 0.9, red: 0.1, cc: 0.65, kb: 0.7, regen: 1.25, stars: 3, awaken: true, label: "한 등급 위 — 어려움", col: "#ffd24d" },
+  "2": { hp: 2.4, dmg: 2.1, spd: 1.16, cd: 0.62, iq: 0.97, red: 0.3, cc: 0.35, kb: 0.35, regen: 1.7, stars: 4, awaken: true, label: "두 등급 위 — 불가능", col: "#ff8a4d" },
+  "4": { hp: 5.2, dmg: 3.8, spd: 1.34, cd: 0.4, iq: 1, red: 0.55, cc: 0.08, kb: 0.08, regen: 3, stars: 5, awaken: true, engMul: 0, label: "네 등급 위 — 재앙", col: "#ff2d6f" },
+  "3": { hp: 3.8, dmg: 3.0, spd: 1.26, cd: 0.48, iq: 1, red: 0.45, cc: 0.15, kb: 0.15, regen: 2.4, stars: 5, awaken: true, engMul: 0, label: "세 등급 위 — 절망", col: "#ff4d5e" }
+};
+const gapKey = g => String(clamp(g, -3, 4));
+const gapOf = (rivalCh, myCh) => TIER_RANK[rivalCh.tier] - TIER_RANK[myCh.tier];
+const stars = n => "★".repeat(n) + "☆".repeat(5 - n);
+
+// 결투 키트: 플레이어의 실제 스킬을 그대로 옮겨온 상대의 행동표. (k=종류, tele=전조 시간, lo/hi=사용 거리, w=선택 가중치)
+const RK = {
+  nema: {
+    trait: "큐티클이 독·항생제를 튕겨낸다 — 느리니 거리를 벌려라",
+    near: 50, far: 120, side: 0.3, dashIn: true, contact: { dmg: 10, rate: 1.0, kb: 420 }, dash: { cost: 18, cd: 3, spd: 760 },
+    acts: [
+      { k: "arc", name: "인두 물기", cost: 10, cd: 1.2, tele: 0.38, rec: 0.25, lo: 0, hi: 135, reach: 120, half: 42, dmg: 34, tag: "physical", knock: 250, w: 4 },
+      { k: "nova", name: "몸통 후려치기", cost: 28, cd: 5, tele: 0.7, rec: 0.45, lo: 0, hi: 180, r: 160, dmg: 45, tag: "physical", knock: 1000, w: 2.5 },
+      { k: "lunge", name: "짓누르기", cost: 22, cd: 6, tele: 0.55, rec: 0.4, lo: 120, hi: 320, spd: 640, dur: 0.35, dmg: 55, tag: "physical", w: 3 }
+    ]
+  },
+  amoeba: {
+    trait: "위족으로 붙잡아 소화 — 붙잡히면 Space로 뿌리쳐라",
+    near: 45, far: 95, side: 0.45, dashIn: true, contact: { dmg: 6, rate: 0.9, kb: 380 }, dash: { cost: 16, cd: 2.4, spd: 820 },
+    acts: [
+      { k: "grab", name: "위족 포획", cost: 12, cd: 4.2, tele: 0.5, rec: 0.35, lo: 0, hi: 125, reach: 105, half: 62, hold: 2.4, dps: 20, tag: "digest", w: 3 },
+      { k: "nova", name: "위족 휘두르기", cost: 20, cd: 3.2, tele: 0.62, rec: 0.4, lo: 0, hi: 160, r: 138, dmg: 14, tag: "physical", knock: 900, w: 2 }
+    ]
+  },
+  macro: {
+    trait: "항원 표식 → 삼키기 연계, 막 경화로 버틴다",
+    near: 50, far: 115, side: 0.5, contact: { dmg: 8, rate: 1.0, kb: 330 }, dash: { cost: 18, cd: 3, spd: 700 },
+    acts: [
+      { k: "grab", name: "삼키기", cost: 10, cd: 4.6, tele: 0.55, rec: 0.35, lo: 0, hi: 125, reach: 98, half: 58, hold: 2.6, dps: 20, tag: "digest", w: 3 },
+      { k: "nova", name: "항원 제시", cost: 25, cd: 8, tele: 0.85, rec: 0.3, lo: 0, hi: 310, r: 300, dmg: 5, tag: "physical", knock: 0, vuln: 6, w: 2, when: () => P.vuln <= 0.3 },
+      { k: "buff", name: "막 경화", cost: 20, cd: 8, tele: 0.2, rec: 0.1, lo: 0, hi: 900, fx: "shield", dur: 3, red: 0.5, w: 1.5, when: (e, d) => e.hp < e.maxhp * 0.92 && d < 300 && e.shieldT <= 0 }
+    ]
+  },
+  dileptus: {
+    trait: "독침으로 마비시킨 뒤 삼킨다 — 마비되면 즉시 대시!",
+    near: 150, far: 250, side: 1, turn: 3.2, acc: 4.5, dashOut: true, chaseRoot: true, dash: { cost: 15, cd: 2.4, spd: 860 },
+    acts: [
+      { k: "line", name: "독침 주둥이", cost: 12, cd: 1.5, tele: 0.4, rec: 0.25, lo: 0, hi: 235, reach: 230, wd: 11, dmg: 13, tag: "toxin", knock: 0, para: 1.4, w: 3 },
+      { k: "swallow", name: "삼키기", cost: 20, cd: 2.5, tele: 0.26, rec: 0.45, lo: 0, hi: 150, reach: 140, dmg: 46, heal: 0.1, w: 9, when: () => P.root > 0.15 }
+    ]
+  },
+  neutro: {
+    trait: "수명 70초 — 오래 버티면 약해지다 붕괴한다",
+    near: 35, far: 95, side: 0.9, dashIn: true, dash: { cost: 14, cd: 1.6, spd: 900 },
+    acts: [
+      { k: "arc", name: "식균 물기", cost: 8, cd: 0.55, tele: 0.2, rec: 0.12, lo: 0, hi: 95, reach: 74, half: 55, dmg: 16, tag: "digest", knock: 220, w: 4 },
+      { k: "nova", name: "활성산소 폭발", cost: 35, cd: 6, tele: 0.55, rec: 0.3, lo: 0, hi: 150, r: 138, dmg: 38, tag: "ros", knock: 520, w: 2 },
+      { k: "cloud", name: "그물덫 NETs", cost: 30, cd: 9, tele: 0.42, rec: 0.2, at: "pl", lo: 100, hi: 340, r: 100, life: 5, dps: 7, tag: "physical", slow: 0.55, w: 1.4 }
+    ]
+  },
+  vibrio: {
+    trait: "일직선 창 · 사방 일제 사격 — 거리를 벌리며 싸운다",
+    near: 115, far: 195, side: 1, dashOut: true, dash: { cost: 16, cd: 1.4, spd: 900 },
+    acts: [
+      { k: "line", name: "T6SS 창", cost: 9, cd: 0.55, tele: 0.2, rec: 0.12, lo: 0, hi: 170, reach: 165, wd: 9, dmg: 17, tag: "pierce", knock: 300, w: 4 },
+      { k: "proj", name: "T6SS 일제 사격", cost: 36, cd: 5, tele: 0.42, rec: 0.3, lo: 0, hi: 140, n: 12, spread: 360, spd: 720, life: 0.24, dmg: 15, r: 8, tag: "pierce", pierce: true, w: 2 }
+    ]
+  },
+  pseudo: {
+    trait: "군집이 많을수록 강해진다 — 먼저 군집을 끊어라",
+    near: 230, far: 320, side: 1, dashOut: true, dash: { cost: 16, cd: 1.8, spd: 820 },
+    acts: [
+      { k: "proj", name: "피오시아닌 침", cost: 7, cd: 0.5, tele: 0.14, rec: 0.05, lo: 0, hi: 540, n: 1, spread: 0, spd: 560, life: 0.95, dmg: 8, r: 6, tag: "toxin", lead: true, w: 5 },
+      { k: "summon", name: "쿼럼 센싱", cost: 35, cd: 8, tele: 0.55, rec: 0.3, lo: 0, hi: 900, n: 3, w: 3, when: e => minionCount(e) <= 3 },
+      { k: "cloud", name: "바이오필름", cost: 30, cd: 10, tele: 0.3, rec: 0.2, at: "self", lo: 0, hi: 400, r: 95, life: 8, dps: 0, slow: 0.5, shield: true, w: 1.5, when: (e, d) => (e.hp < e.maxhp * 0.8 || d < 170) && !e.biofilm }
+    ]
+  },
+  lacry: {
+    trait: "초장거리 목 찌르기 — 뻗는 순간이 약점",
+    near: 280, far: 390, side: 1.1, dashOut: true, dash: { cost: 16, cd: 1.3, spd: 900 },
+    acts: [
+      { k: "line", name: "목 찌르기", cost: 10, cd: 0.9, tele: 0.36, rec: 0.28, lo: 0, hi: 355, reach: 345, wd: 8, dmg: 17, tag: "pierce", knock: 200, selfRoot: 0.35, selfVuln: 0.6, w: 4 },
+      { k: "hook", name: "목 감아 당기기", cost: 22, cd: 5, tele: 0.34, rec: 0.3, lo: 140, hi: 395, reach: 395, wd: 16, pull: 2300, dmg: 6, para: 0.8, w: 2.5 }
+    ]
+  },
+  didinium: {
+    trait: "독포 작살로 마비 → 통째 삼키기, 위험하면 포낭 속으로",
+    near: 150, far: 260, side: 1.1, dashIn: true, chaseRoot: true, dash: { cost: 15, cd: 2.2, spd: 880 },
+    acts: [
+      { k: "proj", name: "독포 작살", cost: 12, cd: 1.4, tele: 0.3, rec: 0.2, lo: 0, hi: 280, n: 1, spread: 0, spd: 820, life: 0.34, dmg: 9, r: 7, tag: "toxin", lead: true, para: 0.9, w: 4 },
+      { k: "swallow", name: "통째 삼키기", cost: 20, cd: 2.5, tele: 0.24, rec: 0.45, lo: 0, hi: 160, reach: 150, dmg: 44, heal: 0.1, w: 9, when: () => P.root > 0.15 },
+      { k: "buff", name: "포낭 형성", cost: 25, cd: 10, tele: 0.2, rec: 0.1, lo: 0, hi: 900, fx: "cyst", dur: 2.5, red: 0.85, w: 2, when: (e, d) => e.hp < e.maxhp * 0.45 && e.shieldT <= 0 }
+    ]
+  },
+  bdello: {
+    trait: "초고속 침투 돌진 — 그람음성이면 출혈, 양성·진핵은 무력",
+    near: 170, far: 290, side: 1.5, dashIn: true, hitRun: true, dash: { cost: 16, cd: 1.2, spd: 950 },
+    acts: [
+      { k: "lunge", name: "침투 돌진", cost: 14, cd: 0.9, tele: 0.24, rec: 0.15, lo: 70, hi: 340, spd: 950, dur: 0.22, dmg: 12, tag: "physical", fx: "invade", w: 5 },
+      { k: "buff", name: "사냥 광란", cost: 30, cd: 10, tele: 0.2, rec: 0.1, lo: 0, hi: 600, fx: "frenzy", dur: 5, w: 1, when: e => e.frenzy <= 0 }
+    ]
+  },
+  phage: {
+    trait: "세균에만 DNA 주입 — 진핵세포에는 피해 0",
+    near: 150, far: 260, side: 1.3, dashIn: true, hitRun: true, dash: { cost: 14, cd: 1.4, spd: 850 },
+    acts: [
+      { k: "lunge", name: "착지 감염", cost: 16, cd: 1.3, tele: 0.3, rec: 0.2, lo: 60, hi: 330, spd: 820, dur: 0.19, dmg: 3, tag: "phage", fx: "infect", lys: 32, w: 4, when: () => P.infect <= 0 },
+      { k: "lyse", name: "용균 유도", cost: 18, cd: 4, tele: 0.28, rec: 0.2, lo: 0, hi: 1000, w: 6, when: () => P.infect > 0 && P.infect < 2.6 },
+      { k: "buff", name: "캡시드 경화", cost: 25, cd: 9, tele: 0.2, rec: 0.1, lo: 0, hi: 600, fx: "shield", dur: 2.5, red: 0.6, w: 1.5, when: (e, d) => d < 230 && e.shieldT <= 0 }
+    ]
+  },
+  strepto: {
+    trait: "항생제 구름으로 구역 장악 — 느리지만 거리를 지킨다",
+    near: 320, far: 450, side: 1, dashOut: true, dash: { cost: 16, cd: 2.2, spd: 800 },
+    acts: [
+      { k: "proj", name: "항생제 투사", cost: 9, cd: 0.95, tele: 0.3, rec: 0.1, lo: 0, hi: 620, n: 1, spread: 0, spd: 380, life: 1.5, dmg: 11, r: 8, tag: "antibiotic", lead: true, burst: { r: 58, life: 3, dps: 8 }, w: 4 },
+      { k: "cloud", name: "항생제 구름", cost: 40, cd: 7, tele: 0.6, rec: 0.3, at: "pl", lo: 0, hi: 720, r: 135, life: 5, dps: 13, tag: "antibiotic", slow: 0, w: 2 },
+      { k: "buff", name: "균사 방패", cost: 25, cd: 8, tele: 0.2, rec: 0.1, lo: 0, hi: 900, fx: "shield", dur: 3, red: 0.5, w: 1.2, when: (e, d) => d < 260 && e.shieldT <= 0 }
+    ]
+  }
+};
+
+// ---------- 경기장 경계 (둥근 사각형). arena가 없으면(웨이브) 기존 사각 경계.
+function boundPos(p, m) {
+  if (!arena) { p.x = clamp(p.x, m, AW - m); p.y = clamp(p.y, m, AH - m); return; }
+  const a = arena, qx = clamp(p.x, a.x0 + a.R, a.x1 - a.R), qy = clamp(p.y, a.y0 + a.R, a.y1 - a.R);
+  const dx = p.x - qx, dy = p.y - qy, d = Math.hypot(dx, dy), lim = a.R - m;
+  if (d > lim && d > 1e-6) { p.x = qx + dx / d * lim; p.y = qy + dy / d * lim; }
+}
+function arenaInward(p, margin) {
+  const a = arena; if (!a) return V(0, 0);
+  const qx = clamp(p.x, a.x0 + a.R, a.x1 - a.R), qy = clamp(p.y, a.y0 + a.R, a.y1 - a.R);
+  const dx = p.x - qx, dy = p.y - qy, d = Math.hypot(dx, dy);
+  if (d < 1e-6) return V(0, 0);
+  const edge = a.R - d;
+  if (edge >= margin) return V(0, 0);
+  return mul(V(-dx / d, -dy / d), 1 - clamp(edge / margin, 0, 1));
+}
+const dotp = (a, b) => a.x * b.x + a.y * b.y;
+
+// ---------- 결투 카메라: 두 선수의 중점을 잡고, 가까울수록 크게 줌인
+function duelCam(dt) {
+  const R = duel.rv;
+  let tz, tc;
+  if (duel.end > 0 && duel.focus) { tz = 2.5; tc = duel.focus; }
+  else {
+    const a = P.pos, b = R && !R.dead ? R.pos : P.pos;
+    tc = V((a.x + b.x) / 2, (a.y + b.y) / 2 + 8);
+    const dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y);
+    tz = clamp(Math.min(VW * 0.68 / (dx + 280), VH * 0.6 / (dy + 230)), 1.3, 2.2);
+  }
+  camZoom = lerp(camZoom, tz, 1 - Math.exp(-3.5 * dt));
+  camPos = lerpV(camPos, tc, 1 - Math.exp(-6 * dt));
+}
+
+// ---------- 상대 생성
+function minionCount(e) { let n = 0; for (const m of enemies) if (m.owner === e.id && !m.dead) n++; return n; }
+function rd(e, base) {
+  let m = e.dmgMul;
+  if (e.type === "r_neutro") m *= lerp(1.35, 0.6, clamp(e.life / NL(), 0, 1));
+  else if (e.type === "r_pseudo") m *= 1 + Math.min(minionCount(e) * 0.12, 1);
+  return base * m;
+}
+function makeRival(id, myCh) {
+  const tc = CHARS.find(c => c.id === id);
+  const gap = gapOf(tc, myCh), gt = GAPT[gapKey(gap)], kit = RK[id];
+  const e = makeEnemy("r_" + id, V(arena.cx + 300, arena.cy));
+  e.hp = e.maxhp = tc.mem * hpk * gt.hp;
+  e.speed = tc.speed * gt.spd;
+  e.heading = PI;
+  Object.assign(e, {
+    gap, gt, kit, regenB: tc.regen, iq: gt.iq, dmgMul: gt.dmg, cdMul: gt.cd, teleMul: clamp(1.12 - 0.12 * Math.max(gap, 0), 0.62, 1.2),
+    red: gt.red, cc: gt.cc, kbMul: gt.kb, regenMul: gt.regen, engMul: gt.engMul ?? 1, awaken: !!gt.awaken,
+    atp: 100, rcd: kit.acts.map(() => rf(0.5, 1.4)), act: null, rec: 0, rootT: 0, think: 1.0, life: 0, evade: 0, evTxt: 0, vuln: 0,
+    frenzy: 0, shieldT: 0, shieldRed: 0, biofilm: false, vel: V(0, 0), ddt: 0, ddir: V(1, 0), dcd: 1.5, lunge: null, flee: 0,
+    aw: false, roar: 0, ccGrace: 0, neck: 0, neckT: 0, neckX: 1, strafeT: rf(0.6, 1.4), contactCd: 1.2, grabDps: 0, grabTag: "digest", grabbing: false, hpShow: e.maxhp
+  });
+  return e;
+}
+
+// ---------- 상대 한 프레임
+function rivalPhys(e, dt) {
+  e.pos = add(e.pos, mul(e.push, dt));
+  e.push = mul(e.push, Math.exp(-8 * dt));
+  e.pos = add(e.pos, brown(4, dt));
+  boundPos(e.pos, e.r + 4);
+  if (!(P.lunge_t > 0 || P.dash_t > 0 || e.lunge || e.ddt > 0)) {
+    const dd = dist(e.pos, P.pos), mn = (e.r + P.r) * 0.85;
+    if (dd < mn && dd > 0.01) {
+      const n = nrm(sub(P.pos, e.pos)), o = (mn - dd) * 0.5;
+      P.pos = add(P.pos, mul(n, o)); e.pos = sub(e.pos, mul(n, o));
+    }
+  }
+}
+
+function awaken(e) {
+  e.aw = true; e.roar = 0.9; e.evade = Math.max(e.evade, 0.9); e.act = null; e.lunge = null;
+  e.cdMul *= 0.8; e.speed *= 1.12; e.dmgMul *= 1.15; e.teleMul *= 0.88; e.atp = 100;
+  addFx("ring", e.pos, 0, 260, 0, col(1, 0.3, 0.25), 0.6);
+  burst(e.pos, col(1, 0.3, 0.25), 40, 380);
+  shake = Math.max(shake, 10); hitstop = Math.max(hitstop, 0.1);
+  showMsg("상대가 각성했다!"); sfx("awaken");
+  if (dist(e.pos, P.pos) < 260) P.push = add(P.push, mul(nrm(sub(P.pos, e.pos)), 900));
+}
+
+function rivalStep(e, dt) {
+  const K_ = e.kit, st = e.status;
+  e.life += dt;
+  for (const k of ["evade", "evTxt", "vuln", "frenzy", "shieldT", "rec", "rootT", "ccGrace", "flee", "roar", "dcd", "contactCd", "ddt", "neckT"]) e[k] = Math.max(0, e[k] - dt);
+  if (e.type === "r_lacry") {
+    let tg = 0;
+    if (e.neckT > 0) tg = e.neckX;
+    else if (e.act && (e.act.a.k === "line" || e.act.a.k === "hook")) { const p = clamp(1 - e.act.t / e.act.tmax, 0, 1); tg = Math.pow(p, 1.6) * (e.act.a.k === "hook" ? 1.12 : 1); }
+    e.neck = lerp(e.neck, tg, 1 - Math.exp(-(tg > e.neck ? (e.neckT > 0 ? 38 : 22) : 7) * dt));
+  }
+  if (e.type === "r_didinium" && e.shieldT > 0 && e.rootT > 0) e.hp = Math.min(e.maxhp, e.hp + e.maxhp * 0.025 * dt);
+  const cdr = dt * (e.frenzy > 0 ? 2 : 1);
+  for (let i = 0; i < e.rcd.length; i++) e.rcd[i] = Math.max(0, e.rcd[i] - cdr);
+  e.atp = Math.min(100, e.atp + e.regenB * e.regenMul * dt * (e.frenzy > 0 ? 1.5 : 1));
+  e.hpShow = Math.max(e.hp, e.hpShow - e.maxhp * 0.22 * dt);
+  e.biofilm = hazards.some(h => h.shield && h.owner === e.id && dist(e.pos, h.pos) < h.r);
+  const slowF = e.slow_f; e.slow_f = 1;
+  if (e.type === "r_neutro" && e.life > NL()) {
+    e.hp -= e.maxhp * 0.014 * dt;
+    if (e.hp <= 0) { e.hp = 0; killEnemy(e); return; }
+  }
+  if (e.awaken && !e.aw && e.hp < e.maxhp * 0.5) awaken(e);
+  const to = sub(P.pos, e.pos), d = len(to), aim = angOf(to);
+
+  if (st.paralyzed > 0) { e.act = null; e.lunge = null; e.ddt = 0; e.vel = mul(e.vel, Math.exp(-10 * dt)); rivalPhys(e, dt); return; }
+  if (e.roar > 0) { e.vel = mul(e.vel, Math.exp(-10 * dt)); rivalPhys(e, dt); return; }
+
+  // 붙잡기(소화) 유지
+  if (P.held > 0 && P.held_by === e.id) {
+    e.grabbing = true; e.act = null;
+    hurt(e.grabDps * e.dmgMul * dt, true, e.grabTag);
+    P.pos = lerpV(P.pos, add(e.pos, mul(fromAng(e.heading), e.r * 0.5)), 1 - Math.exp(-7 * dt));
+    e.vel = mul(e.vel, Math.exp(-6 * dt));
+    if (Math.random() < 0.4) addPart(P.pos, e.color, 60);
+    rivalPhys(e, dt); return;
+  }
+  e.grabbing = false;
+
+  if (e.ddt > 0) {
+    e.pos = add(e.pos, mul(e.ddir, (K_.dash.spd) * dt));
+    if (Math.random() < 0.7) addPart(e.pos, e.color, 30);
+    rivalPhys(e, dt); return;
+  }
+  if (e.lunge) {
+    const L = e.lunge; L.t -= dt;
+    e.pos = add(e.pos, mul(L.dir, L.spd * dt)); e.heading = angOf(L.dir);
+    if (Math.random() < 0.7) addPart(e.pos, e.color, 40);
+    if (!L.hit && dist(e.pos, P.pos) < e.r + P.r + 4) { L.hit = true; rivalLungeHit(e, L); }
+    if (L.t <= 0) { e.lunge = null; e.rec = L.a.rec ?? 0.2; if (K_.hitRun) e.flee = 0.6; }
+    rivalPhys(e, dt); return;
+  }
+  if (e.act) { rivalTele(e, dt); rivalPhys(e, dt); return; }
+
+  e.heading = lerpAng(e.heading, aim, 1 - Math.exp(-(K_.turn ?? 12) * dt));
+  rivalDodge(e);
+  if (e.ddt > 0) { rivalPhys(e, dt); return; }
+
+  // ---- 이동: 선호 거리 유지 + 좌우 견제
+  e.strafeT -= dt;
+  if (e.strafeT <= 0) { e.strafeT = rf(0.9, 2.2); if (Math.random() < 0.5) e.side *= -1; }
+  const near = K_.near, far = K_.far, pn = nrm(V(-to.y, to.x));
+  let want;
+  if (e.flee > 0) want = add(mul(nrm(to), -1), mul(pn, e.side * 0.6));
+  else if (K_.chaseRoot && P.root > 0.15) want = nrm(to);
+  else if (d > far) want = nrm(to);
+  else if (d < near) want = add(mul(nrm(to), -1), mul(pn, e.side * 0.3));
+  else want = add(mul(pn, e.side * (K_.side ?? 0.8)), mul(nrm(to), clamp((d - (near + far) / 2) / Math.max(far - near, 1), -1, 1) * 0.5));
+  want = add(want, mul(arenaInward(e.pos, 110), 1.3));
+  if (e.iq > 0.55) for (const cl of clouds) if ((cl.dps > 0 || cl.slow > 0) && dist(e.pos, cl.pos) < cl.r + e.r + 20) want = add(want, mul(nrm(sub(e.pos, cl.pos)), 1.6));
+  if (len(want) > 1) want = nrm(want);
+  let spd = e.speed * slowF * (e.frenzy > 0 ? 1.5 : 1);
+  if (e.type === "r_neutro") spd *= lerp(1.15, 0.75, clamp(e.life / NL(), 0, 1));
+  if (e.rec > 0) spd *= 0.55;
+  if (e.rootT > 0) spd = 0;
+  e.vel = lerpV(e.vel, mul(want, spd), 1 - Math.exp(-(K_.acc ?? (7 + 6 * e.iq)) * dt));
+  e.pos = add(e.pos, mul(e.vel, dt));
+
+  if (K_.contact && e.contactCd <= 0 && d < e.r + P.r + 3) {
+    e.contactCd = K_.contact.rate;
+    if (hurt(rd(e, K_.contact.dmg), false, "physical")) P.push = add(P.push, mul(nrm(sub(P.pos, e.pos)), K_.contact.kb));
+  }
+
+  e.think -= dt;
+  if (e.think <= 0 && e.rec <= 0) { e.think = lerp(0.5, 0.13, e.iq) + rf(0, 0.08); rivalDecide(e, d, aim); }
+  rivalPhys(e, dt);
+}
+
+function rivalDash(e, dir) {
+  const D = e.kit.dash;
+  e.atp -= D.cost; e.dcd = D.cd * e.cdMul; e.ddt = 0.17; e.ddir = nrm(dir); e.evade = Math.max(e.evade, 0.22); e.act = null;
+  burst(e.pos, e.color, 8, 130);
+}
+
+function rivalDodge(e) {
+  if (e.dcd > 0 || e.atp < e.kit.dash.cost || e.iq < 0.3) return;
+  for (const p of pproj) {
+    if (p.rdg) continue;
+    const sp = len(p.vel); if (sp < 1) continue;
+    const dir = mul(p.vel, 1 / sp), rel = sub(e.pos, p.pos), t = dotp(rel, dir);
+    if (t < 0 || t > sp * 0.32) continue;
+    const off = rel.x * dir.y - rel.y * dir.x;
+    if (Math.abs(off) > e.r + p.r + 10) continue;
+    p.rdg = true;
+    if (Math.random() < e.iq * 0.8) {
+      const n = V(-dir.y, dir.x), sg = dotp(rel, n) >= 0 ? 1 : -1;
+      rivalDash(e, mul(n, sg)); return;
+    }
+  }
+}
+
+function rivalDecide(e, d, aim) {
+  const K_ = e.kit, canDash = e.dcd <= 0 && e.atp >= K_.dash.cost;
+  if (K_.chaseRoot && P.root > 0.2 && d > 150 && canDash) { rivalDash(e, nrm(sub(P.pos, e.pos))); return; }
+  const c = []; let tot = 0;
+  for (let i = 0; i < K_.acts.length; i++) {
+    const a = K_.acts[i];
+    if (e.rcd[i] > 0 || e.atp < a.cost || d < a.lo || d > a.hi) continue;
+    if (a.when && !a.when(e, d)) continue;
+    c.push([i, a.w ?? 1]); tot += a.w ?? 1;
+  }
+  if (c.length && Math.random() < 0.35 + 0.65 * e.iq) {
+    let r = Math.random() * tot, pick = c[0][0];
+    for (const [i, w] of c) { r -= w; if (r <= 0) { pick = i; break; } }
+    rivalBegin(e, pick, aim); return;
+  }
+  if (!canDash || e.iq < 0.4) return;
+  if (K_.dashIn && d > K_.far + 140 && Math.random() < 0.5) rivalDash(e, nrm(sub(P.pos, e.pos)));
+  else if (K_.dashOut && d < K_.near * 0.65 && Math.random() < 0.6) rivalDash(e, add(mul(nrm(sub(e.pos, P.pos)), 1), mul(nrm(V(-(P.pos.y - e.pos.y), P.pos.x - e.pos.x)), e.side * 0.7)));
+}
+
+function rivalBegin(e, i, aim) {
+  const a = e.kit.acts[i];
+  e.atp -= a.cost; e.rcd[i] = a.cd * e.cdMul;
+  const tele = Math.max(0.1, a.tele * e.teleMul * (e.frenzy > 0 ? 0.85 : 1));
+  const lead = add(P.pos, mul(P.vel, 0.35 * e.iq));
+  e.act = { a, i, t: tele, tmax: tele, ang: aim, lockT: tele * lerp(0.4, 0.1, e.iq), tpos: a.at === "self" ? V(e.pos.x, e.pos.y) : lead };
+}
+
+function rivalTele(e, dt) {
+  const A = e.act, a = A.a;
+  A.t -= dt;
+  if (A.t > A.lockT) {
+    A.ang = lerpAng(A.ang, angOf(sub(P.pos, e.pos)), 1 - Math.exp(-(7 + 9 * e.iq) * dt));
+    if (a.at !== "self") A.tpos = lerpV(A.tpos, add(P.pos, mul(P.vel, 0.35 * e.iq)), 1 - Math.exp(-8 * dt));
+  }
+  e.heading = lerpAng(e.heading, A.ang, 1 - Math.exp(-16 * dt));
+  e.vel = mul(e.vel, Math.exp(-9 * dt));
+  e.pos = add(e.pos, mul(e.vel, dt));
+  if (A.t <= 0) { e.act = null; e.rec = a.rec ?? 0.25; rivalExec(e, a, A); }
+}
+
+function rivalLungeHit(e, L) {
+  const a = L.a;
+  if (!hurt(rd(e, a.dmg), false, a.tag)) return;
+  P.push = add(P.push, mul(L.dir, 260));
+  if (a.fx === "invade" && pres("invade") >= 0.5) {
+    P.dot = Math.max(P.dot, 4); e.hp = Math.min(e.maxhp, e.hp + e.maxhp * 0.03);
+    addText(add(P.pos, V(0, -P.r - 28)), "침투!", col(1, 0.7, 0.3));
+  } else if (a.fx === "infect" && pres("phage") > 0) {
+    P.infect = 3.2; P.infectDmg = rd(e, a.lys ?? 32);
+    addText(add(P.pos, V(0, -P.r - 28)), "감염!", col(0.5, 1, 0.4));
+  } else if (a.fx === "infect") addText(add(P.pos, V(0, -P.r - 28)), "면역", col(0.7, 0.9, 1));
+}
+
+function rivalExec(e, a, A) {
+  sfx("foe");
+  const dir = fromAng(A.ang);
+  if (e.type === "r_lacry" && (a.k === "line" || a.k === "hook")) { e.neckT = a.k === "hook" ? 0.5 : 0.38; e.neckX = a.k === "hook" ? 1.12 : 1; }
+  switch (a.k) {
+    case "arc": case "grab": {
+      const h = a.half * PI / 180, dd = dist(e.pos, P.pos);
+      addFx("arc", e.pos, A.ang, a.reach, h, e.color, 0.2);
+      if (dd <= a.reach + P.r) {
+        const df = Math.abs(angDiff(A.ang, angOf(sub(P.pos, e.pos))));
+        if (df <= h + Math.asin(clamp(P.r / Math.max(dd, 1), 0, 1))) {
+          if (a.k === "arc") { if (hurt(rd(e, a.dmg), false, a.tag)) P.push = add(P.push, mul(dir, a.knock ?? 0)); }
+          else if (P.held <= 0 && P.evade <= 0 && P.spore <= 0 && P.dash_t <= 0) {
+            P.held = a.hold; P.held_by = e.id; P.vel = V(0, 0); e.grabDps = a.dps; e.grabTag = a.tag;
+            showMsg("붙잡혔다! Space로 뿌리쳐라"); shake = Math.max(shake, 5);
+          }
+        }
+      }
+      break;
+    }
+    case "line": {
+      addFx("line", e.pos, A.ang, a.reach, 0, e.color, 0.2);
+      const rel = sub(P.pos, e.pos), s = dotp(rel, dir), pp = Math.abs(rel.x * dir.y - rel.y * dir.x);
+      if (s > -P.r && s < a.reach + P.r && pp < a.wd + P.r) {
+        if (hurt(rd(e, a.dmg), false, a.tag)) {
+          if (a.knock) P.push = add(P.push, mul(dir, a.knock));
+          if (a.para && pres(a.tag) > 0.3) { P.root = Math.max(P.root, a.para); addText(add(P.pos, V(0, -P.r - 28)), "마비!", col(1, 0.9, 0.4)); }
+        }
+      }
+      if (a.selfRoot) { e.rootT = a.selfRoot; e.vuln = a.selfVuln; }
+      break;
+    }
+    case "nova": {
+      addFx("ring", e.pos, 0, a.r, 0, col(1, 0.45, 0.3), 0.4);
+      shake = Math.max(shake, 4); burst(e.pos, e.color, 14, 220);
+      if (dist(e.pos, P.pos) < a.r + P.r && P.evade <= 0 && P.spore <= 0) {
+        if (a.dmg > 0) hurt(rd(e, a.dmg), false, a.tag);
+        if (a.knock) P.push = add(P.push, mul(nrm(sub(P.pos, e.pos)), a.knock));
+        if (a.vuln) { P.vuln = Math.max(P.vuln, a.vuln); addText(add(P.pos, V(0, -P.r - 28)), "표식!", col(1, 0.8, 0.4)); }
+      }
+      break;
+    }
+    case "proj": {
+      const base = a.lead ? angOf(sub(A.tpos, e.pos)) : A.ang;
+      for (let i = 0; i < a.n; i++) {
+        let ang = base;
+        if (a.n > 1) ang = a.spread >= 360 ? base + TAU * i / a.n : base - a.spread * PI / 360 + a.spread * PI / 180 * i / (a.n - 1);
+        const v = fromAng(ang);
+        eproj.push({ pos: add(e.pos, mul(v, e.r)), vel: mul(v, a.spd), dmg: rd(e, a.dmg), r: a.r, life: a.life, tag: a.tag, col: e.color, pierce: !!a.pierce, burst: a.burst ?? null, para: a.para ?? 0, done: false });
+      }
+      burst(e.pos, e.color, 5, 120);
+      if (a.n >= 6) { addFx("ring", e.pos, 0, a.spd * a.life, 0, e.color, 0.3); shake = Math.max(shake, 3); }
+      break;
+    }
+    case "cloud": {
+      const pos = a.at === "self" ? V(e.pos.x, e.pos.y) : V(A.tpos.x, A.tpos.y);
+      hazards.push({ pos, r: a.r, life: a.life, max: a.life, dps: rd(e, a.dps ?? 0), tag: a.tag, slow: a.slow, col: e.color, shield: !!a.shield, owner: e.id });
+      addFx("ring", pos, 0, a.r, 0, e.color, 0.3);
+      break;
+    }
+    case "lunge": e.lunge = { t: a.dur, dir, spd: a.spd, a, hit: false }; burst(e.pos, e.color, 6, 120); break;
+    case "buff":
+      if (a.fx === "frenzy") { e.frenzy = a.dur; addText(add(e.pos, V(0, -e.r - 24)), "사냥 광란!", col(1, 0.7, 0.3)); }
+      else if (a.fx === "shield") { e.shieldT = a.dur; e.shieldRed = a.red; addText(add(e.pos, V(0, -e.r - 24)), "방어!", col(0.6, 0.9, 1)); }
+      else if (a.fx === "cyst") { e.shieldT = a.dur; e.shieldRed = a.red; e.rootT = a.dur; addText(add(e.pos, V(0, -e.r - 24)), "포낭!", col(1, 0.7, 0.85)); }
+      addFx("ring", e.pos, 0, 60, 0, e.color, 0.3);
+      break;
+    case "summon": {
+      let n0 = minionCount(e);
+      for (let i = 0; i < a.n; i++) {
+        if (n0 >= 6) break; n0++;
+        const m = makeEnemy("pmin", add(e.pos, mul(fromAng(rf(0, TAU)), e.r + 14)));
+        m.owner = e.id; m.ttl = 14; m.dmg = 5 * e.dmgMul;
+        spawnQueue.push(m);
+      }
+      addFx("ring", e.pos, 0, 70, 0, e.color, 0.3);
+      addText(add(e.pos, V(0, -e.r - 24)), "쿼럼 센싱!", col(0.6, 1, 0.7));
+      break;
+    }
+    case "lyse":
+      if (P.infect > 0) { P.infect = 0; playerLysis(); }
+      break;
+    case "hook": {
+      addFx("line", e.pos, A.ang, a.reach, 0, e.color, 0.25);
+      const rel = sub(P.pos, e.pos), s = dotp(rel, dir), pp = Math.abs(rel.x * dir.y - rel.y * dir.x);
+      if (s > 0 && s < a.reach + P.r && pp < a.wd + P.r && P.evade <= 0 && P.spore <= 0) {
+        hurt(rd(e, a.dmg), false, a.tag);
+        const v0 = clamp((s - e.r - P.r - 12) * 8, 0, a.pull);
+        P.push = add(P.push, mul(nrm(sub(e.pos, P.pos)), v0));
+        P.root = Math.max(P.root, a.para);
+        addText(add(P.pos, V(0, -P.r - 28)), "끌려간다!", col(1, 0.9, 0.4));
+      }
+      break;
+    }
+    case "swallow": {
+      addFx("ring", e.pos, 0, a.reach, 0, e.color, 0.25);
+      if (dist(e.pos, P.pos) < a.reach + P.r && P.root > 0.05 && P.evade <= 0 && P.spore <= 0) {
+        if (hurt(rd(e, a.dmg), false, "engulf")) {
+          e.hp = Math.min(e.maxhp, e.hp + e.maxhp * a.heal); P.root = 0;
+          shake = Math.max(shake, 8); addText(add(P.pos, V(0, -P.r - 28)), "삼켰다!", col(1, 0.6, 0.4), 20);
+        }
+      }
+      break;
+    }
+  }
+}
+
+// ============================================================ 투사체 / 구름 / 아군
+function updateProj(dt) {
+  for (const p of pproj) {
+    p.pos = add(p.pos, mul(p.vel, dt));
+    p.life -= dt;
+    for (const e of enemies) {
+      if (e.dead || p.life <= 0) continue;
+      if (p.hit.includes(e.id)) continue;
+      if (dist(p.pos, e.pos) < p.r + e.r) {
+        dmgEnemy(e, p.dmg * curMult, p.tag);
+        if (!e.dead && p.para && (e.res[p.tag] ?? 1) > 0.3 && paralyze(e, p.para)) addText(add(e.pos, V(0, -e.r - 22)), "마비!", col(1, 0.9, 0.4));
+        if (!e.dead) knock(e, p.vel, 120);
+        burst(p.pos, p.col, 3, 90);
+        if (p.pierce) p.hit.push(e.id); else p.life = 0;
+      }
+    }
+    if (p.life <= 0 && p.burst) {
+      addCloud(p.pos, p.burst.r, p.burst.life, p.burst.dps, "antibiotic", 0, p.col, false);
+      p.burst = null;
+    }
+  }
+  pproj = pproj.filter(x => x.life > 0);
+  for (const p of eproj) {
+    p.pos = add(p.pos, mul(p.vel, dt));
+    p.life -= dt;
+    if (!p.done && p.life > 0 && dist(p.pos, P.pos) < p.r + P.r) {
+      if (hurt(p.dmg, false, p.tag)) {
+        if (p.para && pres(p.tag) > 0.3) { P.root = Math.max(P.root, p.para); addText(add(P.pos, V(0, -P.r - 28)), "마비!", col(1, 0.9, 0.4)); }
+        if (p.pierce) p.done = true; else p.life = 0;
+      }
+    }
+    if (p.life <= 0 && p.burst) {
+      hazards.push({ pos: V(p.pos.x, p.pos.y), r: p.burst.r, life: p.burst.life, max: p.burst.life, dps: p.burst.dps, tag: p.tag, col: p.col, owner: -1 });
+      p.burst = null;
+    }
+  }
+  eproj = eproj.filter(x => x.life > 0);
+}
+function addCloud(pos, r, life, dps, tag, slow, colr, shield) {
+  clouds.push({ pos: V(pos.x, pos.y), r0: r, r, life, max: life, dps, tag, slow, col: colr, shield });
+}
+function updateClouds(dt) {
+  P.biofilm = false;
+  for (const cl of clouds) {
+    cl.life -= dt;
+    const fr = clamp(cl.life / cl.max, 0, 1);
+    cl.r = cl.r0 * (1 + 0.35 * (1 - fr));
+    if (cl.shield && dist(P.pos, cl.pos) < cl.r) P.biofilm = true;
+    for (const e of enemies) {
+      if (e.dead) continue;
+      if (dist(e.pos, cl.pos) < cl.r + e.r) {
+        if (cl.dps > 0) dmgEnemy(e, cl.dps * (0.4 + 0.6 * fr) * dt * curMult, cl.tag, true);
+        if (cl.slow > 0) e.slow_f = Math.min(e.slow_f, 1 - cl.slow);
+      }
+    }
+  }
+  clouds = clouds.filter(x => x.life > 0);
+}
+function updateMinions(dt) {
+  for (const m of minions) {
+    m.life -= dt; m.cd = Math.max(0, m.cd - dt);
+    let tgt = null, bd = 1e9;
+    for (const e of enemies) {
+      if (e.dead) continue;
+      const d = dist(m.pos, e.pos);
+      if (d < bd && d < 600) { bd = d; tgt = e; }
+    }
+    if (tgt) {
+      const dir = nrm(sub(tgt.pos, m.pos));
+      m.pos = add(add(m.pos, mul(dir, 215 * dt)), brown(14, dt));
+      m.ang = angOf(dir);
+      if (bd < 10 + tgt.r && m.cd <= 0) { m.cd = 0.6; dmgEnemy(tgt, mode === "duel" ? 4.3 : 7.5, "toxin", !!tgt.remote); }
+    } else {
+      const d2 = sub(P.pos, m.pos);
+      if (len(d2) > 70) { m.pos = add(m.pos, mul(nrm(d2), 200 * dt)); m.ang = angOf(d2); }
+      m.pos = add(m.pos, brown(18, dt));
+    }
+  }
+  minions = minions.filter(x => x.life > 0);
+}
+function updateNutrients(dt) {
+  for (const n of nutrients) {
+    const d = dist(P.pos, n.pos);
+    if (d < 160) n.pos = add(n.pos, mul(nrm(sub(P.pos, n.pos)), 230 * dt));
+    n.pos = add(n.pos, brown(8, dt));
+    if (d < P.r + 8) { P.atp = Math.min(P.maxatp, P.atp + n.val); P.mem = Math.min(P.maxmem, P.mem + 1); n.val = -1; sfx("pickup"); }
+  }
+  nutrients = nutrients.filter(x => x.val > 0);
+}
+function updateZones(dt) {
+  for (const z of zones) {
+    z.life -= dt;
+    if (P.c.id !== "deino" && dist(P.pos, z.pos) < z.r) hurt(9 * dt, true);
+    for (const e of enemies) {
+      if (e.dead) continue;
+      if (dist(e.pos, z.pos) < z.r) dmgEnemy(e, 8 * dt, "radiation", true);
+    }
+  }
+  zones = zones.filter(x => x.life > 0);
+}
+function updateWaves(dt) {
+  if (!waveActive) {
+    waveTimer -= dt;
+    if (waveTimer <= 0) startWave();
+  } else if (enemies.length === 0 && spawnQueue.length === 0) {
+    waveActive = false;
+    runStats.clearTime[wave] = timePlay;
+    if (wave >= MAX_WAVE) { runStats.won = true; checkConditions(); state = "win"; finishRun(); return; }
+    waveTimer = 4;
+    heal(P.maxmem * 0.25);
+    P.atp = P.maxatp;
+    showMsg(`WAVE ${wave} 클리어! 막 복구`);
+    sfx("clear");
+  }
+}
+// ============================================================ 해금 시스템
+function newRunStats() { return { kills: 0, gram: {}, type: {}, tag: {}, dmgTaken: 0, dmgAtWave: {}, clearTime: {}, won: false }; }
+
+function initSave() {
+  unlocked = new Set(CHARS.filter(c => c.tier === "C").map(c => c.id));
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
+    if (s && Array.isArray(s.unlocked)) for (const id of s.unlocked) if (CHARS.some(c => c.id === id)) unlocked.add(id);
+    if (s && s.best && typeof s.best === "object") best = s.best;
+  } catch (e) {}
+  sel = fighter = Math.max(0, CHARS.findIndex(c => unlocked.has(c.id)));
+}
+function writeSave() { if (typeof online !== "undefined" && online.token) { pushSave(); return; } try { localStorage.setItem(SAVE_KEY, JSON.stringify({ unlocked: [...unlocked], best })); } catch (e) {} }
+function onReset() {
+  if (performance.now() < resetArm) {
+    resetArm = 0; best = {};
+    if (typeof online !== "undefined" && online.token) { applySave({ unlocked: [], best: {} }); pushSave(); }
+    else { try { localStorage.removeItem(SAVE_KEY); } catch (e) {} initSave(); }
+    showMsg("진행이 초기화되었습니다");
+  } else { resetArm = performance.now() + 3000; showMsg("한 번 더 누르면 해금 기록이 초기화됩니다"); }
+}
+function setSel(i) { if (i >= CHARS.length) return; sel = i; sfx("click"); }
+function setFighter(i) {
+  if (i >= CHARS.length) return;
+  if (!unlocked.has(CHARS[i].id)) { showMsg("아직 보유하지 않은 캐릭터입니다"); sfx("deny"); return; }
+  fighter = i; sfx("click");
+}
+
+function unlock(id, via) {
+  if (unlocked.has(id)) return;
+  unlocked.add(id); newUnlocked.push(id); best[id] = 1; writeSave(); sfx("unlock");
+  toast = { text: `해금! ${CHARS.find(c => c.id === id).name}`, sub: via, t: 4 };
+}
+
+function progress(id) {
+  const c = COND[id], rs = runStats || newRunStats();
+  const cnt = cur => ({ done: cur >= c.n, ratio: Math.min(cur / c.n, 1), label: `${Math.min(cur, c.n)}/${c.n}` });
+  switch (c.kind) {
+    case "gram": return cnt(rs.gram[c.gram] || 0);
+    case "bact": return cnt((rs.gram.neg || 0) + (rs.gram.pos || 0) + (rs.gram.myco || 0));
+    case "tag": return cnt(rs.tag[c.tag] || 0);
+    case "type": return cnt(rs.type[c.type] || 0);
+    case "kills": return cnt(rs.kills);
+    case "lowdmg": {
+      const d = rs.dmgAtWave[c.wave];
+      if (d !== undefined) return { done: d <= c.max, ratio: d <= c.max ? 1 : 0, label: `피해 ${Math.floor(d)}/${c.max}` };
+      const ok = rs.dmgTaken <= c.max;
+      return { done: false, ratio: ok ? Math.min(wave / c.wave, 0.99) : 0, label: `피해 ${Math.floor(rs.dmgTaken)}/${c.max} W${wave}/${c.wave}` };
+    }
+    case "speed": {
+      const t = rs.clearTime[c.wave];
+      if (t !== undefined) return { done: t <= c.t, ratio: t <= c.t ? 1 : 0, label: `${Math.floor(t)}s/${c.t}s` };
+      return { done: false, ratio: timePlay <= c.t ? 0.5 : 0, label: `${Math.floor(timePlay)}s/${c.t}s` };
+    }
+    case "winS": {
+      const ok = P?.c.tier === "S";
+      return { done: ok && rs.won, ratio: !ok ? 0 : rs.won ? 1 : Math.min(wave / MAX_WAVE, 0.95), label: ok ? `W${wave}/${MAX_WAVE}` : "S티어 필요" };
+    }
+    case "win": return { done: rs.won, ratio: rs.won ? 1 : Math.min(wave / MAX_WAVE, 0.95), label: `W${wave}/${MAX_WAVE}` };
+  }
+  return { done: false, ratio: 0, label: "" };
+}
+
+function checkConditions() {
+  if (!runStats) return;
+  for (const ch of CHARS) {
+    if (unlocked.has(ch.id) || !COND[ch.id]) continue;
+    if (progress(ch.id).done) unlock(ch.id, "조건 완수: " + COND[ch.id].text);
+  }
+}
+
+function finishRun() {
+  if (mode === "wave" && runStats) {
+    for (const ch of CHARS) {
+      if (!COND[ch.id] || (unlocked.has(ch.id) && !newUnlocked.includes(ch.id))) continue;
+      best[ch.id] = Math.max(best[ch.id] || 0, newUnlocked.includes(ch.id) ? 1 : progress(ch.id).ratio);
+    }
+    writeSave();
+  }
+}
+
+function updateDuel(dt) {
+  if (duel.end > 0) {
+    duel.end -= dt;
+    for (const e of enemies) if (!e.dead && !e.rival) { e.dead = true; burst(e.pos, e.color, 8, 140); }
+    P.infect = 0; P.dot = 0; hazards = []; eproj = [];
+    if (duel.end <= 0) {
+      enemies = []; spawnQueue = [];
+      duel.got = !unlocked.has(CHARS[duelTarget].id);
+      unlock(CHARS[duelTarget].id, "1:1 결투 최초 클리어");
+      state = "win";
+    }
+  }
+}
+
+function updateHazards(dt) {
+  for (const h of hazards) {
+    h.life -= dt;
+    if (dist(P.pos, h.pos) < h.r + P.r * 0.5) {
+      const dps = h.dps ?? 7;
+      if (dps > 0) hurt(dps * dt, true, h.tag);
+      if (h.slow) P.slow = Math.max(P.slow, 0.15);
+    }
+  }
+  hazards = hazards.filter(h => h.life > 0);
+}
+
+function startWave() {
+  wave++; waveActive = true;
+  sfx(wave === MAX_WAVE ? "boss" : "wave");
+  runStats.dmgAtWave[wave] = runStats.dmgTaken;
+  const w = WAVES[wave - 1];
+  for (const type of Object.keys(w)) {
+    const center = randSpawn();
+    for (let i = 0; i < w[type]; i++) {
+      let p = add(center, mul(fromAng(rf(0, TAU)), rf(20, 120)));
+      if (["ecoli", "spitter", "cilia", "myco"].includes(type)) p = randSpawn();
+      p.x = clamp(p.x, 40, AW - 40); p.y = clamp(p.y, 40, AH - 40);
+      enemies.push(makeEnemy(type, p));
+    }
+  }
+  if (wave >= 3) for (let i = 0; i < 2; i++) zones.push({ pos: V(rf(200, AW - 200), rf(200, AH - 200)), r: 150, life: 30 });
+  showMsg(wave === MAX_WAVE ? `WAVE ${wave} — 보스: 거대 아메바` : `WAVE ${wave}`);
+}
+
+// ============================================================ 효과
+function addPart(pos, c, spd) {
+  if (parts.length > 700) return;
+  const l = rf(0.25, 0.6);
+  parts.push({ pos: V(pos.x, pos.y), vel: mul(fromAng(rf(0, TAU)), Math.random() * spd), life: l, max: l, col: c, size: rf(1.5, 3.5) });
+}
+function burst(pos, c, n, spd) { for (let i = 0; i < n; i++) addPart(pos, c, spd); }
+function addText(pos, s, c, size = 16) { if (texts.length > 60) return; texts.push({ pos: V(pos.x, pos.y), text: s, col: c, life: 0.8, max: 0.8, size }); }
+function addFx(kind, pos, ang, reach, half, c, life) { if (pvp) netFx(kind, pos, ang, reach, half, life); fxs.push({ kind, pos: V(pos.x, pos.y), ang, reach, half, col: c, life, max: life }); }
+function updateFx(dt) {
+  for (const p of parts) { p.pos = add(p.pos, mul(p.vel, dt)); p.vel = mul(p.vel, Math.exp(-6 * dt)); p.life -= dt; }
+  parts = parts.filter(x => x.life > 0);
+  for (const t of texts) { t.pos.y -= 38 * dt; t.life -= dt; }
+  texts = texts.filter(x => x.life > 0);
+  for (const f of fxs) f.life -= dt;
+  fxs = fxs.filter(x => x.life > 0);
+}
+
+// ============================================================ 그리기 도구
+function fc(x, y, r, c) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, Math.max(r, 0), 0, TAU); ctx.fill(); }
+function sc(x, y, r, c, w) { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ctx.arc(x, y, Math.max(r, 0), 0, TAU); ctx.stroke(); }
+function sa(x, y, r, a0, a1, c, w) { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ctx.arc(x, y, r, a0, a1); ctx.stroke(); }
+function fr(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); }
+function sr(x, y, w, h, c, lw) { ctx.strokeStyle = c; ctx.lineWidth = lw; ctx.strokeRect(x, y, w, h); }
+function line(x0, y0, x1, y1, c, w) { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); }
+function poly(pts, c, w) { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke(); }
+function fpoly(pts, c) { ctx.fillStyle = c; ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath(); ctx.fill(); }
+function txt(s, x, y, size = 16, c = "#fff", center = false) {
+  ctx.font = `${size}px ${FONT}`;
+  ctx.textAlign = center === "right" ? "right" : center ? "center" : "left";
+  ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillText(s, x + 1, y + 1);
+  ctx.fillStyle = c; ctx.fillText(s, x, y);
+}
+
+// ============================================================ 미생물 도형
+function flag(x0, r, c, t, ph = 0) {
+  const pts = [];
+  for (let i = 0; i < 9; i++) { const k = i / 8; pts.push(V(x0 - k * r * 2.4, Math.sin(t * 16 - k * 6 + ph) * r * 0.45 * k)); }
+  poly(pts, c, 1.6);
+}
+function org(pos, ang, style, r, color, t, ext = 0, alpha = 1) {
+  const cc = K2(color, alpha), c2 = K(color.r * 0.5, color.g * 0.5, color.b * 0.5, alpha);
+  ctx.save();
+  ctx.translate(pos.x, pos.y); ctx.rotate(ang);
+  switch (style) {
+    case "rod": case "bacillus": {
+      flag(-r * 1.5, r, c2, t);
+      fc(-r * 0.8, 0, r * 0.55 + 1.5, c2); fc(r * 0.8, 0, r * 0.55 + 1.5, c2);
+      fr(-r * 0.8, -r * 0.55 - 1.5, r * 1.6, r * 1.1 + 3, c2);
+      fc(-r * 0.8, 0, r * 0.55, cc); fc(r * 0.8, 0, r * 0.55, cc);
+      fr(-r * 0.8, -r * 0.55, r * 1.6, r * 1.1, cc);
+      if (style === "bacillus") {
+        fc(r * 0.3, 0, r * 0.32, K(1, 0.97, 0.8, alpha));
+        if (ext > 0.5) { fc(0, 0, r * 1.35, K(1, 0.95, 0.7, 0.5 * alpha)); sc(0, 0, r * 1.35, K(1, 0.95, 0.7, alpha), 3); }
+      }
+      break;
+    }
+    case "coccus": {
+      const offs = [V(-0.45, 0.25), V(0.4, 0.3), V(0, -0.5)];
+      for (const o of offs) fc(o.x * r, o.y * r, r * 0.62 + 1.5, c2);
+      for (const o of offs) fc(o.x * r, o.y * r, r * 0.62, cc);
+      break;
+    }
+    case "myco": {
+      const w = r * 0.5, wax = K(0.95, 0.9, 0.55, alpha);
+      fc(-r, 0, w + 2.5, wax); fc(r, 0, w + 2.5, wax); fr(-r, -w - 2.5, r * 2, w * 2 + 5, wax);
+      fc(-r, 0, w, cc); fc(r, 0, w, cc); fr(-r, -w, r * 2, w * 2, cc);
+      break;
+    }
+    case "comma": {
+      flag(-r * 1.3, r, c2, t);
+      const pts = [];
+      for (let i = 0; i < 9; i++) { const k = i / 8; pts.push(V((k - 0.5) * r * 2.6, -(1 - 4 * (k - 0.5) * (k - 0.5)) * r * 0.35)); }
+      poly(pts, c2, r * 0.95); poly(pts, cc, r * 0.7);
+      fc(pts[0].x, pts[0].y, r * 0.35, cc); fc(pts[8].x, pts[8].y, r * 0.35, cc);
+      break;
+    }
+    case "tetrad": {
+      const os = [V(-0.5, -0.5), V(0.5, -0.5), V(-0.5, 0.5), V(0.5, 0.5)];
+      for (const o of os) fc(o.x * r, o.y * r, r * 0.58 + 1.5, c2);
+      for (const o of os) fc(o.x * r, o.y * r, r * 0.58, cc);
+      break;
+    }
+    case "phage": {
+      const hp = [];
+      for (let i = 0; i < 6; i++) hp.push(V(-r * 0.6 + Math.cos(i * TAU / 6 + PI / 6) * r * 0.75, Math.sin(i * TAU / 6 + PI / 6) * r * 0.75));
+      fpoly(hp, cc);
+      poly(hp.concat([hp[0]]), c2, 2);
+      fr(-r * 0.15, -r * 0.28, r * 0.18, r * 0.56, c2);
+      line(-r * 0.05, 0, r * 0.8, 0, cc, 3);
+      for (const s of [-1, 1]) { line(r * 0.8, 0, r * 1.4, s * r * 0.85, c2, 1.8); line(r * 0.8, 0, r * 0.4, s * r * 0.95, c2, 1.8); }
+      break;
+    }
+    case "neutro": {
+      fc(0, 0, r + 1.5, c2); fc(0, 0, r, cc);
+      for (let i = 0; i < 3; i++) fc(-r * 0.4 + i * r * 0.4, Math.sin(i * 2) * r * 0.25, r * 0.3, K(0.45, 0.3, 0.7, alpha));
+      for (let i = 0; i < 8; i++) fc(Math.cos(i * 0.8 + 0.3) * r * 0.72, Math.sin(i * 0.8 + 0.3) * r * 0.72, r * 0.07, K(1, 1, 1, 0.5 * alpha));
+      break;
+    }
+    case "macro": {
+      for (let i = 0; i < 7; i++) {
+        const a = i * TAU / 7 + t * 0.6, rr = r * (0.95 + 0.08 * Math.sin(t * 3 + i));
+        fc(Math.cos(a) * rr, Math.sin(a) * rr, r * 0.3, cc);
+      }
+      fc(0, 0, r, cc); fc(r * 0.15, 0, r * 0.38, c2);
+      for (let i = 0; i < 4; i++) fc(Math.cos(i * 1.7) * r * 0.65, Math.sin(i * 1.7) * r * 0.65, r * 0.1, K(1, 1, 1, 0.35 * alpha));
+      break;
+    }
+    case "amoeba": {
+      const pts = [];
+      for (let i = 0; i < 28; i++) {
+        const a = i * TAU / 28, rr = r * (1 + 0.10 * Math.sin(a * 3 + t * 2.2) + 0.07 * Math.sin(a * 5 - t * 3.1));
+        pts.push(V(Math.cos(a) * rr, Math.sin(a) * rr));
+      }
+      fpoly(pts, cc); poly(pts.concat([pts[0]]), c2, 2.5);
+      fc(r * 0.1, 0, r * 0.3, c2); fc(-r * 0.4, r * 0.3, r * 0.12, K(1, 1, 1, 0.4 * alpha));
+      break;
+    }
+    case "dileptus": {
+      ctx.save(); ctx.scale(1, 0.55);
+      fc(-r * 0.2, 0, r + 1.5, c2); fc(-r * 0.2, 0, r, cc);
+      ctx.restore();
+      const pts2 = [];
+      for (let i = 0; i < 9; i++) { const k = i / 8; pts2.push(V(r * 0.6 + k * r * 1.8, Math.sin(t * 6 - k * 5) * r * 0.2 * k)); }
+      poly(pts2, cc, 4);
+      fc(pts2[8].x, pts2[8].y, r * 0.14, K(1, 0.95, 0.4, alpha));
+      for (let i = 0; i < 5; i++) fc(pts2[i + 3].x, pts2[i + 3].y + r * 0.12, 1.5, K(1, 0.95, 0.4, alpha));
+      break;
+    }
+    case "nema": {
+      const N = 24, pts = [], w = [];
+      for (let i = 0; i <= N; i++) {
+        const k = i / N; // 0 = 꼬리, 1 = 머리
+        pts.push(V(-r * 1.75 + k * r * 3.05, Math.sin(k * 7.5 - t * 4.5) * r * 0.36 * (1 - k * 0.55)));
+        w.push(Math.max(r * 0.62 * Math.min(1, 0.12 + k * 2.1) * (k > 0.86 ? 1 - (k - 0.86) * 2.2 : 1), 1.5));
+      }
+      for (let i = 0; i <= N; i++) fc(pts[i].x, pts[i].y, w[i] / 2 + Math.max(r * 0.05, 1.2), c2);
+      for (let i = 0; i <= N; i++) fc(pts[i].x, pts[i].y, w[i] / 2, cc);
+      poly(pts.slice(6, 19), K(0.62, 0.5, 0.36, 0.7 * alpha), Math.max(r * 0.13, 1.5)); // 장
+      for (let i = 19; i <= 21; i += 2) fc(pts[i].x, pts[i].y, r * 0.13, K(0.55, 0.42, 0.32, 0.85 * alpha)); // 인두
+      fc(pts[N].x, pts[N].y, r * 0.07, c2);
+      break;
+    }
+    case "lacry": {
+      // 방추형 몸통 + 늘어나는 목. ext 0→1이면 목이 실제 공격 사거리(≈27r)까지 쭉 뻗으며 가늘어지고 팽팽해진다.
+      const NR = 27, base = r * 1.5, nl = base + clamp(ext, 0, 1.2) * (r * NR - base), taut = clamp(ext, 0, 1);
+      ctx.save(); ctx.scale(1, 0.85); fc(-r * 0.55, 0, r * 0.8 + 1.5, c2); fc(-r * 0.55, 0, r * 0.8, cc); ctx.restore();
+      for (let i = 0; i < 3; i++) sa(-r * 0.55, 0, r * (0.25 + i * 0.18), -0.9, 0.9, K(1, 1, 1, 0.12 * alpha), 1.2);
+      const N = 30, pts = [], wob = r * 0.55 * (1 - taut * 0.93), kw = 5 + nl / (r * 2.2);
+      for (let i = 0; i <= N; i++) {
+        const k = i / N;
+        pts.push(V(r * 0.1 + k * nl, Math.sin(t * 5 - k * kw) * wob * k + Math.sin(t * 34 - k * 14) * taut * r * 0.1 * k));
+      }
+      ctx.lineCap = "round";
+      for (let i = 0; i < N; i++) {
+        const k = i / N, w = Math.max(r * (0.8 - 0.5 * k) * (1 - taut * 0.4), 2.2);
+        line(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, c2, w + 2);
+      }
+      for (let i = 0; i < N; i++) {
+        const k = i / N, w = Math.max(r * (0.8 - 0.5 * k) * (1 - taut * 0.4), 2.2);
+        line(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, cc, w);
+      }
+      const tp = pts[N];
+      fc(tp.x, tp.y, r * 0.5 + 1.5, c2); fc(tp.x, tp.y, r * 0.5, cc);
+      for (let i = 0; i < 8; i++) {
+        const a = -1.35 + i * 2.7 / 7, l = r * (0.32 + 0.14 * Math.sin(t * 24 + i * 2));
+        line(tp.x + Math.cos(a) * r * 0.42, tp.y + Math.sin(a) * r * 0.42, tp.x + Math.cos(a) * (r * 0.42 + l), tp.y + Math.sin(a) * (r * 0.42 + l), K(1, 1, 1, 0.75 * alpha), 1.6);
+      }
+      fc(tp.x + r * 0.2, tp.y, r * 0.15, K(0.15, 0.05, 0.2, alpha));
+      if (taut > 0.6) sc(tp.x, tp.y, r * 0.55 + taut * 4, K(1, 1, 1, 0.35 * alpha * (taut - 0.6) / 0.4), 1.5);
+      break;
+    }
+    case "didinium": {
+      // 술통 몸통 + 두 줄의 섬모 띠 + 앞쪽 원뿔 주둥이. ext>0.5 면 포낭(껍질)
+      if (ext > 0.5) {
+        fc(0, 0, r * 1.18 + 2, c2); fc(0, 0, r * 1.18, K(color.r * 0.7, color.g * 0.7, color.b * 0.7, alpha));
+        fc(0, 0, r * 0.88, cc);
+        sc(0, 0, r * 1.32, K(1, 1, 1, 0.5 * alpha), 2.5); sc(0, 0, r * 1.5 + 2 * Math.sin(t * 6), K(1, 1, 1, 0.22 * alpha), 1.5);
+        sa(0, 0, r * 0.5, 0.5, 2.6, c2, 3);
+        break;
+      }
+      const rx = r * 1.05, ry = r * 0.95;
+      fpoly([V(r * 0.6, -r * 0.6), V(r * 2.15, -r * 0.2), V(r * 2.15, r * 0.2), V(r * 0.6, r * 0.6)], c2);
+      fpoly([V(r * 0.6, -r * 0.5), V(r * 2.05, -r * 0.14), V(r * 2.05, r * 0.14), V(r * 0.6, r * 0.5)], cc);
+      line(r * 1.1, -r * 0.25, r * 2.0, -r * 0.08, K(1, 1, 1, 0.3 * alpha), 1.5); line(r * 1.1, r * 0.25, r * 2.0, r * 0.08, K(1, 1, 1, 0.3 * alpha), 1.5);
+      fc(r * 2.1, 0, r * 0.2, K(1, 0.92, 0.8, alpha)); fc(r * 2.14, 0, r * 0.09, K(0.2, 0.05, 0.1, alpha));
+      ctx.save(); ctx.scale(1.05, 0.95); fc(0, 0, r + 1.5, c2); fc(0, 0, r, cc); ctx.restore();
+      for (const bx of [-0.2 * r, 0.42 * r]) {
+        const yb = ry * Math.sqrt(Math.max(0, 1 - (bx / rx) * (bx / rx)));
+        line(bx, -yb, bx, yb, K(1, 1, 1, 0.28 * alpha), 5);
+        for (const sg of [-1, 1]) for (let i = -2; i <= 2; i++) {
+          const sw = Math.sin(t * 22 + i * 1.3 + bx), x0 = bx + i * r * 0.07;
+          line(x0, sg * yb, x0 + sw * r * 0.22, sg * (yb + r * 0.38), K(1, 1, 1, 0.85 * alpha), 1.8);
+        }
+      }
+      sa(-r * 0.25, 0, r * 0.38, 0.7 * PI, 1.35 * PI + PI * 0.5, c2, 3);
+      fc(-r * 0.62, 0, r * 0.14, K(1, 1, 1, 0.25 * alpha));
+      break;
+    }
+    case "strepto": {
+      for (let i = 0; i < 7; i++) {
+        const a = i * TAU / 7 + 0.3, a2 = a + 0.4 * Math.sin(t + i);
+        const p1 = V(Math.cos(a) * r * 0.5, Math.sin(a) * r * 0.5), p2 = V(Math.cos(a2) * r * 1.05, Math.sin(a2) * r * 1.05);
+        line(p1.x, p1.y, p2.x, p2.y, cc, 2.5); fc(p2.x, p2.y, r * 0.2, c2);
+      }
+      fc(0, 0, r * 0.55, cc);
+      break;
+    }
+    case "cilia": {
+      ctx.save(); ctx.scale(1, 0.55);
+      fc(0, 0, r + 1.5, c2); fc(0, 0, r, cc);
+      ctx.restore();
+      for (let i = 0; i < 24; i++) {
+        const a = i * TAU / 24, bx = Math.cos(a) * r, by = Math.sin(a) * r * 0.55;
+        const dv = nrm(V(Math.cos(a), Math.sin(a) * 0.55)), l = r * 0.2 * (1 + 0.5 * Math.sin(t * 20 + i));
+        line(bx, by, bx + dv.x * l, by + dv.y * l, K(1, 1, 1, 0.5 * alpha), 1.2);
+      }
+      line(r * 0.05, -r * 0.1, r * 0.75, -r * 0.02, c2, 3);
+      fc(-r * 0.4, 0, r * 0.15, K(1, 1, 1, 0.3 * alpha));
+      break;
+    }
+  }
+  ctx.restore();
+}
+
+// ============================================================ 월드 그리기
+function rrPath(x0, y0, x1, y1, R) {
+  ctx.beginPath(); ctx.moveTo(x0 + R, y0); ctx.lineTo(x1 - R, y0); ctx.arcTo(x1, y0, x1, y0 + R, R);
+  ctx.lineTo(x1, y1 - R); ctx.arcTo(x1, y1, x1 - R, y1, R); ctx.lineTo(x0 + R, y1); ctx.arcTo(x0, y1, x0, y1 - R, R);
+  ctx.lineTo(x0, y0 + R); ctx.arcTo(x0, y0, x0 + R, y0, R); ctx.closePath();
+}
+function drawArena() {
+  const a = arena;
+  fr(-700, -700, AW + 1400, AH + 1400, "#010609");
+  rrPath(a.x0, a.y0, a.x1, a.y1, a.R);
+  const g = ctx.createRadialGradient(a.cx, a.cy, 40, a.cx, a.cy, a.w * 0.62);
+  g.addColorStop(0, "#124456"); g.addColorStop(0.6, "#0b2d3b"); g.addColorStop(1, "#06212d");
+  ctx.fillStyle = g; ctx.fill();
+  ctx.save();
+  rrPath(a.x0, a.y0, a.x1, a.y1, a.R); ctx.clip();
+  for (let i = 0; i < 5; i++) {
+    const bx = a.cx + Math.sin(tGlobal * 0.13 + i * 1.9) * a.w * 0.38, by = a.cy + Math.cos(tGlobal * 0.11 + i * 2.3) * a.h * 0.35, br = 150 + 40 * Math.sin(tGlobal * 0.4 + i);
+    const gg = ctx.createRadialGradient(bx, by, 0, bx, by, br);
+    gg.addColorStop(0, "rgba(90,220,230,0.08)"); gg.addColorStop(1, "rgba(90,220,230,0)");
+    ctx.fillStyle = gg; ctx.fillRect(bx - br, by - br, br * 2, br * 2);
+  }
+  for (let x = a.x0 + 43; x < a.x1; x += 86) line(x, a.y0, x, a.y1, "rgba(160,235,255,0.035)", 1);
+  for (let y = a.y0 + 38; y < a.y1; y += 76) line(a.x0, y, a.x1, y, "rgba(160,235,255,0.035)", 1);
+  const pr = (tGlobal * 40) % 260;
+  sc(a.cx, a.cy, pr, K(0.4, 0.9, 1, 0.07 * (1 - pr / 260)), 2);
+  sc(a.cx, a.cy, a.h * 0.3, K(0.4, 0.9, 1, 0.06), 2);
+  line(a.cx, a.y0, a.cx, a.y1, "rgba(160,235,255,0.05)", 1);
+  for (const s of [-1, 1]) { const sx = a.cx + s * 300; sc(sx, a.cy, 26, K(0.4, 0.9, 1, 0.08), 2); sc(sx, a.cy, 44, K(0.4, 0.9, 1, 0.04), 1); }
+  for (const d of arenaDust) fc(d.pos.x, d.pos.y, d.size, K(0.7, 0.95, 1, d.a));
+  rrPath(a.x0, a.y0, a.x1, a.y1, a.R);
+  ctx.lineWidth = 70; ctx.strokeStyle = "rgba(0,8,14,0.6)"; ctx.stroke();
+  ctx.restore();
+  rrPath(a.x0, a.y0, a.x1, a.y1, a.R);
+  ctx.lineWidth = 18; ctx.strokeStyle = "rgba(95,227,198,0.07)"; ctx.stroke();
+  ctx.lineWidth = 6; ctx.strokeStyle = "rgba(95,227,198,0.28)"; ctx.stroke();
+  ctx.lineWidth = 2; ctx.strokeStyle = "rgba(190,255,240,0.8)"; ctx.stroke();
+  for (let x = a.x0 + a.R; x <= a.x1 - a.R; x += 40) { line(x, a.y0 - 12, x, a.y0 - 4, "rgba(150,230,220,0.35)", 1.5); line(x, a.y1 + 4, x, a.y1 + 12, "rgba(150,230,220,0.35)", 1.5); }
+  for (let y = a.y0 + a.R; y <= a.y1 - a.R; y += 40) { line(a.x0 - 12, y, a.x0 - 4, y, "rgba(150,230,220,0.35)", 1.5); line(a.x1 + 4, y, a.x1 + 12, y, "rgba(150,230,220,0.35)", 1.5); }
+}
+
+function drawTele(e) {
+  const A = e.act, a = A.a, p = clamp(1 - A.t / A.tmax, 0, 1);
+  const fill = K(1, 0.22, 0.18, 0.08 + 0.26 * p), edge = K(1, 0.42, 0.32, 0.3 + 0.65 * p), hot = K(1, 0.75, 0.5, 0.4 + 0.5 * p);
+  const dir = fromAng(A.ang), nn = V(-dir.y, dir.x);
+  const band = (w, L, c1, c2) => {
+    const c = [add(e.pos, mul(nn, w)), add(add(e.pos, mul(nn, w)), mul(dir, L)), add(add(e.pos, mul(nn, -w)), mul(dir, L)), add(e.pos, mul(nn, -w))];
+    fpoly(c, c1); poly(c.concat([c[0]]), c2, 2);
+    const L2 = L * p; fpoly([c[0], add(c[0], mul(dir, L2)), add(c[3], mul(dir, L2)), c[3]], K(1, 0.35, 0.25, 0.18 + 0.2 * p));
+  };
+  switch (a.k) {
+    case "arc": case "grab": {
+      const h = a.half * PI / 180, pts = [V(e.pos.x, e.pos.y)], pts2 = [V(e.pos.x, e.pos.y)];
+      for (let i = 0; i <= 12; i++) { const v = fromAng(A.ang - h + 2 * h * i / 12); pts.push(add(e.pos, mul(v, a.reach))); pts2.push(add(e.pos, mul(v, a.reach * p))); }
+      fpoly(pts, fill); fpoly(pts2, K(1, 0.35, 0.25, 0.1 + 0.2 * p)); poly(pts.concat([pts[0]]), edge, 2);
+      break;
+    }
+    case "line": case "hook": band(a.wd, a.reach, fill, edge); break;
+    case "lunge": band(e.r + 2, a.spd * a.dur + e.r, fill, edge); break;
+    case "nova": sc(e.pos.x, e.pos.y, a.r, edge, 2.5); fc(e.pos.x, e.pos.y, a.r * p, fill); break;
+    case "cloud": { const c = a.at === "self" ? e.pos : A.tpos; sc(c.x, c.y, a.r, edge, 2); fc(c.x, c.y, a.r * p, fill); break; }
+    case "swallow": sc(e.pos.x, e.pos.y, a.reach, edge, 2); fc(e.pos.x, e.pos.y, a.reach * p, fill); break;
+    case "proj":
+      if (a.n >= 6) { const R2 = a.spd * a.life + e.r; sc(e.pos.x, e.pos.y, R2, edge, 2.5); fc(e.pos.x, e.pos.y, R2 * p, fill); }
+      else { const b = a.lead ? angOf(sub(A.tpos, e.pos)) : A.ang, v = fromAng(b); line(e.pos.x, e.pos.y, e.pos.x + v.x * (40 + 70 * p), e.pos.y + v.y * (40 + 70 * p), hot, 2); }
+      break;
+    default: sc(e.pos.x, e.pos.y, e.r + 8 + 12 * (1 - p), hot, 2.5);
+  }
+  const ty = e.pos.y - e.r - 22;
+  txt(a.name, e.pos.x, ty, 13, K(1, 0.85, 0.7), true);
+  fr(e.pos.x - 26, ty + 5, 52, 3, "rgba(0,0,0,0.6)"); fr(e.pos.x - 26, ty + 5, 52 * p, 3, K(1, 0.5, 0.35));
+}
+
+function drawRivalAura(e) {
+  if (!e.rival) return;
+  const x = e.pos.x, y = e.pos.y;
+  if (e.aw) {
+    const pu = 0.5 + 0.5 * Math.sin(tGlobal * 9);
+    sc(x, y, e.r + 10 + 3 * pu, K(1, 0.25, 0.2, 0.5 + 0.3 * pu), 3);
+    for (let i = 0; i < 8; i++) { const an = tGlobal * 2 + i * TAU / 8, v = fromAng(an); line(x + v.x * (e.r + 12), y + v.y * (e.r + 12), x + v.x * (e.r + 20 + 4 * pu), y + v.y * (e.r + 20 + 4 * pu), K(1, 0.35, 0.25, 0.7), 2); }
+  }
+  if (e.shieldT > 0) sc(x, y, e.r + 9, K(0.5, 0.9, 1, 0.8), 3);
+  if (e.frenzy > 0) sc(x, y, e.r + 14, K(1, 0.6, 0.2, 0.6), 2);
+  if (e.biofilm) sc(x, y, e.r + 6, K(0.6, 0.85, 1, 0.5), 2);
+  if (e.vuln > 0) { sc(x, y, e.r + 7, K(1, 0.9, 0.3, 0.75), 2); txt("취약", x, y + e.r + 18, 12, K(1, 0.9, 0.3), true); }
+  if (e.ddt > 0) fc(x - e.ddir.x * 12, y - e.ddir.y * 12, e.r * 0.9, K2(e.color, 0.22));
+  if (e.roar > 0) sc(x, y, e.r + 30 * (1 - e.roar / 0.9), K(1, 0.4, 0.3, 0.8), 4);
+}
+
+function drawWorld() {
+  if (arena && state !== "menu") drawArena();
+  else {
+    fr(-400, -400, AW + 800, AH + 800, "#04121a");
+    fr(0, 0, AW, AH, "#091c26");
+    for (let gx = 0; gx <= AW; gx += 200) line(gx, 0, gx, AH, "rgba(255,255,255,0.03)", 1);
+    for (let gy = 0; gy <= AH; gy += 200) line(0, gy, AW, gy, "rgba(255,255,255,0.03)", 1);
+    for (const d of debris) fc(d.pos.x, d.pos.y, d.size, K(0.6, 0.9, 1, d.a));
+    sr(0, 0, AW, AH, K(0.4, 0.9, 1, 0.25), 4);
+  }
+  if (state === "menu") return;
+  for (const z of zones) {
+    const pulse = 0.5 + 0.5 * Math.sin(tGlobal * 3);
+    fc(z.pos.x, z.pos.y, z.r, K(0.7, 0.3, 0.9, 0.10 + 0.06 * pulse));
+    sc(z.pos.x, z.pos.y, z.r, K(0.8, 0.4, 1, 0.6), 2);
+    ctx.font = `14px ${FONT}`; ctx.textAlign = "center"; ctx.fillStyle = K(0.9, 0.7, 1, 0.8);
+    ctx.fillText("방사선 지대", z.pos.x, z.pos.y + 5);
+  }
+  for (const cl of clouds) {
+    const f = clamp(cl.life / cl.max, 0, 1);
+    let r = 0.5, g = 1, b = 0.6, a = 0.22 * f + 0.05;
+    if (cl.shield) { r = 0.5; g = 0.8; b = 1; a = 0.2; }
+    else if (cl.tag === "antibiotic") { r = 0.7; g = 0.55; b = 1; }
+    else if (cl.tag === "physical") { r = 0.9; g = 0.9; b = 0.95; }
+    fc(cl.pos.x, cl.pos.y, cl.r, K(r, g, b, a));
+    fc(cl.pos.x, cl.pos.y, cl.r * 0.65, K(r, g, b, a * 0.8));
+    sc(cl.pos.x, cl.pos.y, cl.r, K(r, g, b, 0.5 * f + 0.1), 1.5);
+  }
+  for (const h of hazards) {
+    const k = clamp(h.life / h.max, 0, 1), hc = h.shield ? col(0.5, 0.8, 1) : (h.col ?? col(0.75, 0.4, 0.95));
+    fc(h.pos.x, h.pos.y, h.r, K2(hc, 0.2 * k + 0.06));
+    fc(h.pos.x, h.pos.y, h.r * 0.6, K2(hc, 0.14 * k + 0.04));
+    sc(h.pos.x, h.pos.y, h.r, h.owner !== undefined && !h.shield ? K(1, 0.45, 0.35, 0.5 * k + 0.15) : K2(hc, 0.5 * k + 0.1), 2);
+  }
+  for (const n of nutrients) { fc(n.pos.x, n.pos.y, 4, K(1, 0.95, 0.4, 0.9)); fc(n.pos.x, n.pos.y, 7, K(1, 0.95, 0.4, 0.2)); }
+  for (const m of minions) org(m.pos, m.ang, "rod", 6, P.c.color, tGlobal + m.pos.x * 0.01, 0, 0.9);
+  for (const e of enemies) if (e.rival && e.act && !e.dead) drawTele(e);
+  for (const e of enemies) drawEnemy(e);
+  if (pvp && duel) drawGhosts();
+  for (const p of pproj) { fc(p.pos.x, p.pos.y, p.r, K2(p.col)); fc(p.pos.x, p.pos.y, p.r * 1.8, K2(p.col, 0.25)); }
+  for (const p of eproj) {
+    const pc = p.col ?? col(0.8, 0.3, 0.9);
+    if (p.col) line(p.pos.x, p.pos.y, p.pos.x - p.vel.x * 0.035, p.pos.y - p.vel.y * 0.035, K2(pc, 0.4), p.r * 1.4);
+    fc(p.pos.x, p.pos.y, p.r * 1.8, K2(pc, 0.25)); fc(p.pos.x, p.pos.y, p.r, K2(pc)); if (p.col) fc(p.pos.x, p.pos.y, p.r * 0.45, K(1, 1, 1, 0.85));
+  }
+  if (P) drawPlayer();
+  for (const f of fxs) {
+    const k = f.life / f.max, cc = K2(f.col, 0.8 * k);
+    if (f.kind === "arc") {
+      sa(f.pos.x, f.pos.y, f.reach, f.ang - f.half, f.ang + f.half, cc, 4);
+      const pts = [f.pos];
+      for (let i = 0; i < 11; i++) pts.push(add(f.pos, mul(fromAng(f.ang - f.half + f.half * 2 * i / 10), f.reach)));
+      fpoly(pts, K2(f.col, 0.18 * k));
+    } else if (f.kind === "line") {
+      const e2 = add(f.pos, mul(fromAng(f.ang), f.reach));
+      line(f.pos.x, f.pos.y, e2.x, e2.y, cc, 4);
+    } else if (f.kind === "ring") sc(f.pos.x, f.pos.y, f.reach * (1 - k * 0.7), cc, 4);
+  }
+  for (const p of parts) { const k = p.life / p.max; fc(p.pos.x, p.pos.y, p.size * k + 0.5, K2(p.col, k)); }
+  for (const t of texts) {
+    const k = t.life / t.max;
+    ctx.font = `${t.size}px ${FONT}`; ctx.textAlign = "center";
+    ctx.fillStyle = `rgba(0,0,0,${0.6 * k})`; ctx.fillText(t.text, t.pos.x + 1, t.pos.y + 1);
+    ctx.fillStyle = K2(t.col, k); ctx.fillText(t.text, t.pos.x, t.pos.y);
+  }
+}
+
+function gramName(g) { return { neg: "그람음성", pos: "그람양성", myco: "항산균", euk: "진핵", virus: "바이러스" }[g] || ""; }
+
+function drawEnemy(e) {
+  const alpha = e.status.engulf > 0 ? 0.55 : 1;
+  const tt = tGlobal + e.id * 0.7;
+  if (e.boss && e.bstate === "tele") { const e2 = add(e.pos, mul(e.dir, 700)); line(e.pos.x, e.pos.y, e2.x, e2.y, K(1, 0.2, 0.2, 0.35), 10); }
+  const ext0 = e.remote && e.type === "r_bacillus" ? (e.spore > 0 ? 1 : 0) : e.type === "r_lacry" ? e.neck : (e.type === "r_didinium" && e.shieldT > 0 && e.rootT > 0) ? 1 : 0;
+  org(e.pos, e.heading, e.style, e.r, e.color, tt, ext0, alpha);
+  if (e.flash > 0) fc(e.pos.x, e.pos.y, e.r + 2, K(1, 1, 1, 0.45));
+  if (e.status.infected > 0) sc(e.pos.x, e.pos.y, e.r + 5, K(0.5, 1, 0.4, 0.8), 2);
+  if (e.status.invaded > 0) sc(e.pos.x, e.pos.y, e.r + 5, K(1, 0.65, 0.25, 0.8), 2);
+  if (e.status.paralyzed > 0) sc(e.pos.x, e.pos.y, e.r + 5, K(1, 0.95, 0.3, 0.9), 2);
+  if (e.status.marked > 0) sc(e.pos.x, e.pos.y, e.r + 9, K(1, 0.8, 0.4, 0.6), 1.5);
+  if (e.guard > 0) sc(e.pos.x, e.pos.y, e.r + 8, K(0.5, 0.9, 1, 0.8), 3);
+  if (e.nova_t > 0) sc(e.pos.x, e.pos.y, 140 * (1 - e.nova_t / 0.7), K(1, 0.4, 0.3, 0.8), 3);
+  drawRivalAura(e);
+  if (e.hp < e.maxhp && !e.boss && !e.rival) {
+    const w = e.r * 2 + 8;
+    fr(e.pos.x - w / 2, e.pos.y - e.r - 9, w, 3, "rgba(0,0,0,0.6)");
+    fr(e.pos.x - w / 2, e.pos.y - e.r - 9, w * clamp(e.hp / e.maxhp, 0, 1), 3, K(0.9, 0.3, 0.3));
+  }
+  if (!e.rival && (dist(worldMouse(), e.pos) < 110 || e.boss)) {
+    ctx.font = `12px ${FONT}`; ctx.textAlign = "center"; ctx.fillStyle = K(0.85, 0.95, 1, 0.85);
+    ctx.fillText(`${e.name} · ${gramName(e.gram)}`, e.pos.x, e.pos.y + e.r + 16);
+  }
+}
+
+function drawPlayer() {
+  const c = P.c;
+  let alpha = 1;
+  if (P.iframes > 0 && Math.floor(tGlobal * 20) % 2 === 0) alpha = 0.45;
+  let ext = 0;
+  if (c.id === "lacry") ext = P.neck;
+  if (c.id === "didinium" && P.cyst > 0) ext = 1;
+  if (c.id === "bacillus" && P.spore > 0) ext = 1;
+  if (P.lunge_t > 0 || P.dash_t > 0) { const b = sub(P.pos, mul(fromAng(P.face), 12)); fc(b.x, b.y, P.r * 0.9, K2(c.color, 0.2)); }
+  org(P.pos, P.face, c.style, P.r, c.color, tGlobal * (1 + len(P.vel) / 200), ext, alpha);
+  if (P.shield > 0) sc(P.pos.x, P.pos.y, P.r + 9, K(0.5, 0.9, 1, 0.75), 3);
+  if (P.frenzy > 0) sc(P.pos.x, P.pos.y, P.r + 14, K(1, 0.6, 0.2, 0.6), 2);
+  if (P.regen_buff > 0) sc(P.pos.x, P.pos.y, P.r + 12, K(0.5, 1, 0.6, 0.6), 2);
+  if (P.held > 0) sc(P.pos.x, P.pos.y, P.r + 10, K(1, 0.2, 0.2, 0.8), 4);
+  if (P.biofilm) sc(P.pos.x, P.pos.y, P.r + 6, K(0.6, 0.85, 1, 0.5), 2);
+  const tip = add(P.pos, mul(fromAng(P.face), P.r + 22));
+  fc(tip.x, tip.y, 3, K(1, 1, 1, 0.5));
+}
+
+// ============================================================ HUD / 메뉴
+function portExt(ch, big) { return ch.style === "lacry" ? (big ? 0.06 + 0.06 * Math.sin(tGlobal * 2) : 0.02 + 0.02 * Math.sin(tGlobal * 2)) : 0.3; }
+function tierCol(t) { return { SS: "#ff6a8a", S: "#ffd24d", A: "#cc8cff", B: "#80bfff" }[t] || "#99d9a6"; }
+
+function drawHud() {
+  if (state === "menu") { drawMenu(); return; }
+  if (!P) return;
+  const duelOn = mode === "duel" && duel;
+  if (!duelOn) {
+  fr(24, 20, 320, 18, "rgba(0,0,0,0.5)");
+  const mr = clamp(P.mem / P.maxmem, 0, 1);
+  fr(24, 20, 320 * mr, 18, K(1 - mr * 0.6, 0.35 + mr * 0.5, 0.3));
+  txt(`막 무결성 ${Math.floor(P.mem)} / ${Math.floor(P.maxmem)}`, 30, 34, 13);
+  fr(24, 44, 320, 12, "rgba(0,0,0,0.5)");
+  fr(24, 44, 320 * clamp(P.atp / P.maxatp, 0, 1), 12, K(1, 0.85, 0.25));
+  txt(`ATP ${Math.floor(P.atp)}`, 30, 55, 11, "#332600");
+  if (P.c.id === "neutro") {
+    fr(24, 62, 320, 8, "rgba(0,0,0,0.5)");
+    fr(24, 62, 320 * clamp(1 - P.life / NL(), 0, 1), 8, K(0.8, 0.75, 1));
+    txt("수명", 350, 70, 12, K(0.8, 0.75, 1));
+  }
+  if (P.c.id === "pseudo") txt(`군집 ${minions.length}  (피해 x${curMult.toFixed(2)})`, 24, 86, 14, K(0.6, 1, 0.7));
+  if (P.c.id === "deino" && inZone(P.pos)) txt("방사선 지대: 피해 +40%", 24, 86, 14, K(1, 0.7, 0.6));
+  }
+  if (duelOn) {
+    drawDuelHud();
+  } else if (waveActive) {
+    txt(`WAVE ${wave} / ${MAX_WAVE}`, 640, 34, 22, "#fff", true);
+    txt(`남은 적 ${enemies.length}`, 640, 54, 14, K(0.8, 0.9, 1), true);
+  } else txt(`다음 웨이브까지 ${Math.max(waveTimer, 0).toFixed(1)}`, 640, 34, 20, K(0.8, 1, 0.9), true);
+  const mm = String(Math.floor(timePlay / 60)).padStart(2, "0"), ss = String(Math.floor(timePlay % 60)).padStart(2, "0");
+  if (!duelOn) txt(`처치 ${kills}   ${mm}:${ss}`, 1110, 34, 16, K(0.9, 0.95, 1), true);
+  for (const e of enemies) if (e.boss || (e.rival && !duelOn)) {
+    fr(340, 72, 600, 14, "rgba(0,0,0,0.6)");
+    fr(340, 72, 600 * clamp(e.hp / e.maxhp, 0, 1), 14, K(0.85, 0.35, 0.5));
+    txt(e.name, 640, 100, 14, K(1, 0.85, 0.9), true);
+  }
+  const kl = ["J · 좌클릭", "K · 우클릭", "L · E", "Space"];
+  for (let i = 0; i < 4; i++) {
+    const x = 325 + i * 160, y = 636;
+    let nm = "대시", cost = 16, cdn, cdm = 0.8;
+    if (i < 3) { const s = P.c.skills[i]; nm = s.name; cost = s.cost; cdn = P.cd[i]; cdm = s.cd * (P.frenzy > 0 ? 0.5 : 1); }
+    else cdn = P.dash_cd;
+    fr(x, y, 150, 66, "rgba(5,20,30,0.8)");
+    sr(x, y, 150, 66, K(0.5, 0.85, 1, 0.5), 2);
+    if (cdn > 0) fr(x, y, 150, 66 * clamp(cdn / Math.max(cdm, 0.01), 0, 1), "rgba(0,0,0,0.55)");
+    if (P.atp < cost) fr(x, y, 150, 66, "rgba(255,50,50,0.18)");
+    txt(kl[i], x + 8, y + 18, 13, K(0.7, 0.9, 1));
+    txt(nm, x + 8, y + 40, 15);
+    txt(`ATP ${Math.floor(cost)}`, x + 8, y + 58, 12, K(1, 0.85, 0.3));
+    txt(`쿨 ${+cdm.toFixed(2)}초`, x + 142, y + 58, 12, K(0.7, 0.85, 0.95), "right");
+    if (cdn > 0) txt(`${cdn.toFixed(1)}s`, x + 142, y + 24, 20, K(1, 0.95, 0.6), "right");
+  }
+  if (mode === "wave" && runStats) {
+    const rows = CHARS.filter(ch => !unlocked.has(ch.id) && COND[ch.id]).map(ch => ({ ch, pr: progress(ch.id) }))
+      .sort((a, b) => b.pr.ratio - a.pr.ratio).slice(0, 3);
+    if (rows.length) {
+      txt("해금 미션", 1256, 66, 12, K(1, 0.85, 0.4), "right");
+      rows.forEach((r, i) => txt(`${r.ch.name} ${COND[r.ch.id].short} ${r.pr.label}`, 1256, 84 + i * 17, 12, K(0.8, 0.92, 1, 0.85), "right"));
+    }
+  }
+  if (toast.t > 0) {
+    const a = clamp(toast.t, 0, 1);
+    txt(toast.text, 640, 215, 30, K(1, 0.85, 0.4, a), true);
+    txt(toast.sub, 640, 242, 15, K(0.9, 0.95, 1, a), true);
+  }
+  if (timePlay < 10 && !duelOn) txt("WASD 이동 · 마우스 조준 · J/K/L 스킬 · Space 대시 · ESC 메뉴", 640, 620, 14, K(0.85, 0.95, 1, 0.8), true);
+  if (msgT > 0) txt(msg, 640, 160, 22, K(1, 1, 0.8, clamp(msgT, 0, 1)), true);
+  if (duelOn && state === "play" && duel.intro > 0) drawIntro();
+  if (pvp && (state === "dead" || state === "win")) {
+    const win = state === "win", why = pvp.result?.reason;
+    fr(0, 0, VW, VH, win ? "rgba(0,26,30,0.65)" : "rgba(38,0,0,0.6)");
+    txt(win ? "대전 승리!" : "대전 패배", 640, 280, 44, win ? K(0.6, 1, 0.8) : K(1, 0.5, 0.5), true);
+    txt(`상대: ${pvp.name} (${pvp.char.name})${why === "disconnect" ? " — 연결 끊김" : why === "forfeit" ? " — 기권" : ""}`, 640, 330, 20, "#fff", true);
+    if (pvp.over) {
+      txt(`내 전적 ${online.record.win}승 ${online.record.lose}패`, 640, 366, 18, K(1, 0.85, 0.4), true);
+      txt("Enter / 클릭: 캐릭터 선택으로", 640, 420, 18, "#e6e6e6", true);
+    } else txt("결과 저장 중…", 640, 420, 18, "#e6e6e6", true);
+  } else if (state === "dead") {
+    fr(0, 0, VW, VH, "rgba(38,0,0,0.6)");
+    txt(mode === "duel" ? "결투 패배" : "막 파열 — 전멸", 640, 280, 44, K(1, 0.5, 0.5), true);
+    txt(mode === "duel" ? `상대: ${CHARS[duelTarget].name} — 다시 도전할 수 있습니다` : `도달 WAVE ${Math.max(wave, 1)} / ${MAX_WAVE}   처치 ${kills}`, 640, 330, 20, "#fff", true);
+    if (mode === "duel" && duel) {
+      txt(`등급 격차 ${duel.gap > 0 ? "+" : ""}${duel.gap} — ${duel.gt.label}`, 640, 358, 16, duel.gt.col, true);
+      txt(`힌트  ${CHARS[duelTarget].weak}`, 640, 386, 14, K(1, 0.85, 0.6), true);
+      txt(`상대 남은 막 ${Math.ceil(duel.rv.hp)} / ${Math.ceil(duel.rv.maxhp)}`, 640, 408, 14, K(0.9, 0.9, 0.95), true);
+    }
+    drawUnlockLines(370);
+    txt("Enter / 클릭: 캐릭터 선택으로", 640, 440, 18, "#e6e6e6", true);
+  }
+  if (state === "win") {
+    fr(0, 0, VW, VH, "rgba(0,26,30,0.65)");
+    if (mode === "duel") {
+      txt("결투 승리!", 640, 270, 40, K(0.6, 1, 0.8), true);
+      txt(duel && duel.got ? `최초 클리어! ${CHARS[duelTarget].name} 지급` : `${CHARS[duelTarget].name} 격파 (이미 보유)`, 640, 322, 24, K(1, 0.85, 0.4), true);
+      if (duel) txt(`등급 격차 ${duel.gap > 0 ? "+" : ""}${duel.gap} 돌파 — ${duel.gt.label}`, 640, 352, 16, duel.gt.col, true);
+      txt("Enter / 클릭: 캐릭터 선택으로", 640, 380, 18, "#e6e6e6", true);
+    } else {
+      txt("승리! 물방울 생태계를 평정했다", 640, 270, 38, K(0.6, 1, 0.8), true);
+      txt(`처치 ${kills}   시간 ${mm}:${ss}`, 640, 322, 20, "#fff", true);
+      txt(unlocked.has("nema") ? "SS티어 선충 보유 중" : "SS티어 선충 — S티어로 완주하거나 결투에서 이기면 획득", 640, 370, 20, K(1, 0.85, 0.4), true);
+      drawUnlockLines(408);
+      txt("Enter / 클릭: 캐릭터 선택으로", 640, 456, 18, "#e6e6e6", true);
+    }
+  }
+}
+
+function tierChip(x, y, s, tier) {
+  const c = tierCol(tier);
+  fr(x, y, s, s, "rgba(4,14,20,0.92)"); sr(x + 1, y + 1, s - 2, s - 2, c, 2);
+  txt(tier, x + s / 2, y + s * 0.74, s * 0.62, c, true);
+}
+function hbar(x, y, w, h, frac, trail, c, rtl) {
+  fr(x, y, w, h, "rgba(0,0,0,0.6)");
+  const tw = w * clamp(trail, 0, 1), fw = w * clamp(frac, 0, 1);
+  if (rtl) { fr(x + w - tw, y, tw, h, "rgba(255,255,255,0.55)"); fr(x + w - fw, y, fw, h, c); }
+  else { fr(x, y, tw, h, "rgba(255,255,255,0.55)"); fr(x, y, fw, h, c); }
+  sr(x - 1, y - 1, w + 2, h + 2, "rgba(160,220,235,0.45)", 1.5);
+}
+function drawVignette() {
+  const low = clamp(1 - (P.mem / P.maxmem) / 0.3, 0, 1);
+  const a = Math.max(hurtFlash * 0.55, low * (0.2 + 0.1 * Math.sin(tGlobal * 7)));
+  if (a < 0.01) return;
+  const g = ctx.createRadialGradient(640, 360, 280, 640, 360, 780);
+  g.addColorStop(0, "rgba(255,30,30,0)"); g.addColorStop(1, `rgba(255,30,40,${a})`);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH);
+}
+function drawDuelHud() {
+  drawVignette();
+  const R = duel.rv, gt = duel.gt;
+  // ---- 내 정보 (좌)
+  const mr = clamp(P.mem / P.maxmem, 0, 1);
+  tierChip(24, 14, 44, P.c.tier);
+  txt(P.c.name, 78, 34, 20); txt("출전", 78, 52, 12, K(0.6, 0.9, 1));
+  hbar(24, 66, 470, 20, mr, P.memShow / P.maxmem, K(1 - mr * 0.6, 0.35 + mr * 0.5, 0.3), false);
+  txt(`${Math.ceil(P.mem)} / ${Math.ceil(P.maxmem)}`, 32, 82, 13);
+  hbar(24, 92, 300, 8, P.atp / P.maxatp, P.atp / P.maxatp, K(1, 0.85, 0.25), false);
+  txt(`ATP ${Math.floor(P.atp)}`, 332, 101, 11, K(1, 0.85, 0.3));
+  const my = [];
+  if (P.root > 0) my.push(["마비", K(1, 0.9, 0.3)]);
+  if (P.slow > 0) my.push(["둔화", K(0.7, 0.8, 1)]);
+  if (P.held > 0) my.push(["붙잡힘 — Space!", K(1, 0.4, 0.4)]);
+  if (P.vuln > 0) my.push(["취약 +40%", K(1, 0.8, 0.4)]);
+  if (P.dot > 0) my.push(["침투 출혈", K(1, 0.6, 0.3)]);
+  if (P.infect > 0) my.push([`감염 ${P.infect.toFixed(1)}s`, K(0.5, 1, 0.4)]);
+  if (P.c.id === "neutro") my.push([`수명 ${Math.max(0, Math.round(100 - P.life / NL() * 100))}%`, K(0.8, 0.75, 1)]);
+  if (P.c.id === "pseudo") my.push([`군집 ${minions.length} (피해 x${curMult.toFixed(2)})`, K(0.6, 1, 0.7)]);
+  my.forEach((m, i) => txt(m[0], 26, 124 + i * 16, 12, m[1]));
+  // ---- 상대 정보 (우)
+  const hr = clamp(R.hp / R.maxhp, 0, 1), RX = 1256;
+  tierChip(RX - 44, 14, 44, CHARS[duelTarget].tier);
+  txt(R.name, RX - 54, 34, 20, "#fff", "right"); txt("상대", RX - 54, 52, 12, K(1, 0.6, 0.55), "right");
+  hbar(786, 66, 470, 20, hr, R.hpShow / R.maxhp, R.aw ? K(1, 0.25, 0.25) : K(0.9, 0.35, 0.45), true);
+  txt(`${Math.ceil(Math.max(R.hp, 0))} / ${Math.ceil(R.maxhp)}`, RX - 8, 82, 13, "#fff", "right");
+  if (R.awaken && !R.aw) { line(786 + 235, 62, 786 + 235, 90, K(1, 0.6, 0.4, 0.8), 2); txt("각성", 786 + 235, 60, 10, K(1, 0.6, 0.4), true); }
+  hbar(956, 92, 300, 8, R.atp / 100, R.atp / 100, K(0.95, 0.6, 0.3), true);
+  txt(`ATP ${Math.floor(R.atp)}`, 948, 101, 11, K(1, 0.7, 0.4), "right");
+  const rs = [];
+  if (R.aw) rs.push(["각성!", K(1, 0.35, 0.3)]);
+  if (R.shieldT > 0) rs.push(["방어막", K(0.6, 0.9, 1)]);
+  if (R.frenzy > 0) rs.push(["광란", K(1, 0.7, 0.3)]);
+  if (R.biofilm) rs.push(["바이오필름", K(0.6, 0.85, 1)]);
+  if (R.vuln > 0) rs.push(["취약", K(1, 0.9, 0.3)]);
+  if (R.status.paralyzed > 0) rs.push(["마비", K(1, 0.9, 0.3)]);
+  if (R.status.engulf > 0) rs.push(["삼켜짐", K(1, 0.8, 0.6)]);
+  if (R.status.infected > 0) rs.push(["감염", K(0.5, 1, 0.4)]);
+  if (R.status.invaded > 0) rs.push(["침투", K(1, 0.65, 0.25)]);
+  if (R.status.marked > 0) rs.push(["표식", K(1, 0.8, 0.4)]);
+  if (R.type === "r_neutro") rs.push([`수명 ${Math.max(0, Math.round(100 - R.life / NL() * 100))}%`, K(0.8, 0.75, 1)]);
+  if (R.type === "r_pseudo") rs.push([`군집 ${R.remote ? R.minions : minionCount(R)}`, K(0.6, 1, 0.7)]);
+  rs.forEach((m, i) => txt(m[0], RX - 2, 124 + i * 16, 12, m[1], "right"));
+  // ---- 중앙: 시간 + 등급 격차
+  const mm2 = String(Math.floor(timePlay / 60)).padStart(2, "0"), ss2 = String(Math.floor(timePlay % 60)).padStart(2, "0");
+  txt(`${mm2}:${ss2}`, 640, 36, 26, "#fff", true);
+  if (pvp) { txt("온라인 1:1", 640, 58, 15, gt.col, true); return; }
+  txt(`등급 격차 ${duel.gap > 0 ? "+" : ""}${duel.gap}`, 640, 58, 15, gt.col, true);
+  txt(stars(gt.stars), 640, 78, 16, gt.col, true);
+  txt(gt.label, 640, 96, 12, gt.col, true);
+}
+
+function drawIntro() {
+  const M = duel.introMax, T = M - duel.intro, R = duel.rv, gt = duel.gt;
+  const ease = x => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+  const sl = ease(T / 0.55), out = clamp((T - 2.55) / 0.45, 0, 1), fade = 1 - out;
+  fr(0, 0, VW, VH, `rgba(0,8,14,${0.5 * fade})`);
+  const lb = 78 * fade;
+  fr(0, 0, VW, lb, "#000"); fr(0, VH - lb, VW, lb, "#000");
+  const card = (cx, ch, mine) => {
+    const w = 380, h = 330, x = cx - w / 2, y = 150, tc = tierCol(ch.tier);
+    ctx.globalAlpha = fade;
+    fr(x, y, w, h, "rgba(5,20,30,0.9)"); sr(x, y, w, h, tc, 2.5);
+    fr(x, y, w, 4, tc);
+    org(V(cx, y + 108), mine ? 0 : PI, ch.style, 20 + ch.r * 1.2, ch.color, tGlobal, portExt(ch, true));
+    txt(ch.tier, x + 22, y + 52, 44, tc);
+    txt(mine ? "출전" : "상대", x + w - 20, y + 30, 14, mine ? K(0.6, 0.9, 1) : K(1, 0.6, 0.55), "right");
+    txt(ch.name, cx, y + 190, 24, "#fff", true);
+    if (mine) txt(`막 ${P.maxmem}  ·  속도 ${ch.speed}`, cx, y + 214, 14, K(0.75, 0.9, 1), true);
+    else txt(`막 ${Math.round(R.maxhp)}  ·  속도 ${Math.round(R.speed)}`, cx, y + 214, 14, K(1, 0.8, 0.75), true);
+    if (mine) { txt(ch.desc.length > 30 ? ch.desc.slice(0, 29) + "…" : ch.desc, cx, y + 238, 12, K(0.75, 0.85, 0.9), true); }
+    else txt(pvp ? `상대 플레이어: ${pvp.name}` : RK[ch.id].trait, cx, y + 238, 12, K(1, 0.78, 0.7), true);
+    ch.skills.forEach((s, i) => txt(`${["J", "K", "L"][i]}  ${s.name}`, cx, y + 266 + i * 20, 13, mine ? K(0.85, 0.95, 0.9) : K(1, 0.85, 0.8), true));
+    if (!mine && !pvp) txt(`막 ×${gt.hp}  피해 ×${gt.dmg}  쿨타임 ×${gt.cd}  방어 ${Math.round(gt.red * 100)}%`, cx, y + h - 12, 12, gt.col, true);
+    ctx.globalAlpha = 1;
+  };
+  card(lerp(-260, 300, sl) - ease(out) * 500, P.c, true);
+  card(lerp(VW + 260, 980, sl) + ease(out) * 500, CHARS[duelTarget], false);
+  ctx.globalAlpha = fade * clamp((T - 0.35) / 0.3, 0, 1);
+  txt("VS", 640, 335, 78, "#fff", true);
+  if (!pvp) {
+    txt(`등급 격차 ${duel.gap > 0 ? "+" : ""}${duel.gap}`, 640, 378, 22, gt.col, true);
+    txt(stars(gt.stars), 640, 404, 18, gt.col, true);
+    txt(gt.label, 640, 430, 14, gt.col, true);
+  }
+  ctx.globalAlpha = 1;
+  if (T > 1.1) {
+    const n = T < 1.6 ? 3 : T < 2.1 ? 2 : T < 2.6 ? 1 : 0;
+    const base = n ? 1.1 + (3 - n) * 0.5 : 2.6, f = clamp((T - base) / 0.5, 0, 1);
+    ctx.globalAlpha = fade * (n ? 1 - f * 0.4 : 1);
+    if (n) txt(String(n), 640, 610, 110 - f * 20, "#fff", true);
+    else txt("시작!", 640, 610, 84, gt.col, true);
+    ctx.globalAlpha = 1;
+  }
+  if (!pvp) txt("클릭 / Enter: 건너뛰기", 640, 700, 12, K(0.7, 0.8, 0.85, 0.6 * fade), true);
+}
+
+function drawUnlockLines(y) {
+  if (mode === "wave" && newUnlocked.length)
+    txt("이번 판 해금: " + newUnlocked.map(id => CHARS.find(c => c.id === id).name).join(", "), 640, y, 20, K(1, 0.85, 0.4), true);
+}
+
+const resetRect = { x: 540, y: 656, w: 190, h: 30 };
+function drawLock(x, y, c) { fr(x - 7, y, 14, 11, c); sa(x, y, 5, PI, TAU, c, 2.5); }
+
+function drawMenu() {
+  fr(0, 0, VW, VH, "rgba(0,8,15,0.82)");
+  txt("미생물 전투 — TEST BUILD", 640, 44, 30, K(0.7, 1, 0.9), true);
+  txt("좌클릭: 결투 상대 · 우클릭: 내 캐릭터 — 결투는 횟수 제한 없음, 최초 클리어 시 그 캐릭터 지급", 640, 66, 14, K(0.7, 0.85, 0.9), true);
+  txt(`해금 ${unlocked.size} / ${CHARS.length}`, 1236, 44, 16, K(1, 0.85, 0.4), "right");
+  for (let i = 0; i < CHARS.length; i++) {
+    const r = menuRects[i], on = i === sel;
+    const ch = CHARS[i];
+    const open = !!ch && unlocked.has(ch.id);
+    let tc = "#737380";
+    if (ch) tc = tierCol(ch.tier);
+    fr(r.x, r.y, r.w, r.h, open ? (on ? "rgba(13,41,56,0.95)" : "rgba(8,23,33,0.9)") : (on ? "rgba(20,26,34,0.95)" : "rgba(5,13,19,0.92)"));
+    ctx.globalAlpha = on ? 1 : open ? 0.5 : 0.28; sr(r.x, r.y, r.w, r.h, tc, on ? 3 : 1.5); ctx.globalAlpha = 1;
+    if (open) {
+      org(V(r.x + 50, r.y + 62), -0.3 + 0.2 * Math.sin(tGlobal * 1.5 + i), ch.style, Math.min(ch.r, 22), ch.color, tGlobal + i, portExt(ch));
+      txt(ch.name, r.x + 92, r.y + 34, ch.name.length > 8 ? 13 : 16);
+      txt(`막 ${ch.mem} · 속도 ${ch.speed}`, r.x + 92, r.y + 58, 13, K(0.75, 0.9, 1));
+      txt(ch.tier, r.x + (ch.tier === "SS" ? 200 : 214), r.y + 28, 22, tc);
+      if (i === fighter) txt("내 캐릭터 (우클릭)", r.x + 92, r.y + 82, 12, K(0.5, 1, 0.9));
+      if (on && canDuel(i)) txt("결투 상대 (좌클릭)", r.x + 92, r.y + 102, 12, K(1, 0.65, 0.55));
+    } else if (ch) {
+      org(V(r.x + 50, r.y + 62), -0.3 + 0.2 * Math.sin(tGlobal * 1.5 + i), ch.style, Math.min(ch.r, 22), col(0.3, 0.38, 0.45), tGlobal + i, portExt(ch), 0.55);
+      txt(ch.name, r.x + 92, r.y + 34, 16, "#8497a3");
+      txt("잠김 — 결투 / 조건", r.x + 92, r.y + 58, 13, "#6c808c");
+      txt(`조건 최고 ${Math.round((best[ch.id] || 0) * 100)}%`, r.x + 92, r.y + 80, 12, "#6c808c");
+      { const gg = gapOf(ch, CHARS[fighter]), gq = GAPT[gapKey(gg)]; txt(`결투 ${stars(gq.stars)}`, r.x + 92, r.y + 102, 12, gq.col); }
+      txt(ch.tier, r.x + (ch.tier === "SS" ? 200 : 214), r.y + 28, 22, "#5c6e78");
+      drawLock(r.x + 208, r.y + 92, "#8497a3");
+    }
+  }
+  fr(44, 470, 1192, 172, "rgba(5,18,26,0.92)");
+  sr(44, 470, 1192, 172, K(0.4, 0.8, 0.9, 0.4), 1.5);
+  const sc0 = sel < CHARS.length ? CHARS[sel] : null;
+  if (sc0 && unlocked.has(sc0.id)) {
+    const ch = sc0;
+    txt(`[${ch.tier}티어] ${ch.name}`, 64, 498, 20, tierCol(ch.tier));
+    if (canDuel(sel)) { const fc = CHARS[fighter], q = GAPT[gapKey(gapOf(ch, fc))]; txt(`내 캐릭터 ${fc.name} → 결투 난이도 ${stars(q.stars)} ${q.label}`, 1216, 498, 14, q.col, "right"); }
+    txt(ch.desc, 64, 522, 15, K(0.9, 0.95, 1));
+    txt(ch.weak, 64, 543, 15, K(1, 0.75, 0.7));
+    const kn = ["J·좌클릭", "K·우클릭", "L·E"];
+    for (let i = 0; i < 3; i++) { const s = ch.skills[i]; txt(`[${kn[i]}] ${s.name} (ATP ${s.cost} · 쿨 ${s.cd}초) — ${s.d}`, 64, 568 + i * 22, 14, K(0.85, 0.95, 0.9)); }
+    txt("[Space] 대시 (ATP 16 · 쿨 0.8초) — 짧은 무적 이동 / 붙잡힘 탈출", 64, 634, 14, K(0.85, 0.95, 0.9));
+  } else if (sc0) {
+    const ch = sc0, pct = Math.round((best[ch.id] || 0) * 100), fc0 = CHARS[fighter];
+    const g = gapOf(ch, fc0), gt = GAPT[gapKey(g)];
+    txt(`[${ch.tier}티어] ${ch.name} — 잠김`, 64, 498, 20, tierCol(ch.tier));
+    txt(ch.desc, 64, 518, 14, K(0.75, 0.85, 0.95));
+    txt("상대 특성: " + RK[ch.id].trait, 64, 538, 14, K(1, 0.75, 0.7, 0.9));
+    txt(`해금 ①  1:1 결투 승리   (출전 ${fc0.name} ${fc0.tier}티어 → 등급 격차 ${g > 0 ? "+" : ""}${g})`, 64, 562, 15, K(1, 0.85, 0.4));
+    txt(`난이도 ${stars(gt.stars)}  ${gt.label}  —  상대 막 ×${gt.hp} · 피해 ×${gt.dmg} · 속도 ×${gt.spd} · 쿨타임 ×${gt.cd}`, 64, 584, 14, gt.col);
+    txt(`해금 ②  조건 완수: ${COND[ch.id].text}   (최고 진행도 ${pct}%)`, 64, 608, 14, K(1, 0.85, 0.4));
+    txt("좌클릭: 결투 상대 · 우클릭: 내 캐릭터. 조건은 일반 출격(웨이브)에서 한 판 안에 달성해야 합니다.", 64, 632, 12, K(0.7, 0.8, 0.85));
+  }
+  const open = !!sc0 && unlocked.has(sc0.id), dok = canDuel(sel);
+  const btn = (r, on, bg, edge, label) => {
+    fr(r.x, r.y, r.w, r.h, on ? bg : "rgba(51,51,64,0.9)");
+    sr(r.x, r.y, r.w, r.h, on ? edge : "#666673", 2);
+    txt(label, r.x + 118, r.y + 32, 19, on ? "#fff" : "#a0a0aa", true);
+  };
+  btn(waveRect, true, "rgba(26,115,102,0.95)", K(0.6, 1, 0.9, 0.9), open ? "웨이브 출격 (Enter)" : "웨이브 출격");
+  btn(startRect, dok, "rgba(140,80,20,0.95)", K(1, 0.8, 0.5, 0.9), !dok ? "결투 상대 없음" : open ? "1:1 결투 (F)" : "1:1 결투 (Enter)");
+  for (const [r, k, label] of [[musicRect, "music", "음악"], [sfxRect, "sfx", "효과음"]]) {
+    fr(r.x, r.y, r.w, r.h, "rgba(10,28,38,0.9)");
+    sr(r.x, r.y, r.w, r.h, audioOn[k] ? K(0.6, 1, 0.9, 0.8) : "#666673", 1.5);
+    txt(`${label} ${audioOn[k] ? "켬" : "끔"} (${k === "music" ? "N" : "M"})`, r.x + r.w / 2, r.y + 19, 13, audioOn[k] ? "#d7f1f5" : "#8a8a95", true);
+  }
+  const armed = performance.now() < resetArm;
+  fr(resetRect.x, resetRect.y, resetRect.w, resetRect.h, armed ? "rgba(120,30,30,0.9)" : "rgba(10,28,38,0.9)");
+  sr(resetRect.x, resetRect.y, resetRect.w, resetRect.h, armed ? K(1, 0.5, 0.5, 0.9) : K(0.4, 0.8, 0.9, 0.4), 1.5);
+  txt(armed ? "한 번 더 누르면 초기화" : "해금 기록 초기화", resetRect.x + 95, resetRect.y + 20, 13, "#d7f1f5", true);
+  txt("이동 WASD  ·  조준 마우스  ·  스킬 J/K/L 또는 마우스  ·  대시 Space  ·  ESC 메뉴", 44, 676, 14, K(0.7, 0.85, 0.9));
+  if (msgT > 0) txt(msg, 640, 460, 20, K(1, 0.9, 0.5, clamp(msgT, 0, 1)), true);
+}
+
+function render() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#04121a"; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.save();
+  ctx.translate(VW / 2, VH / 2); ctx.scale(camZoom, camZoom);
+  ctx.translate(-camPos.x - camOff.x, -camPos.y - camOff.y);
+  drawWorld();
+  ctx.restore();
+  ctx.save();
+  drawHud();
+  ctx.restore();
+}
+
+// ============================================================ 시작
+buildData();
+menuLayout();
+initSave();
+for (let i = 0; i < 150; i++) debris.push({ pos: V(rf(0, AW), rf(0, AH)), vel: mul(fromAng(rf(0, TAU)), rf(2, 10)), size: rf(1.5, 4.5), a: rf(0.08, 0.3) });
+resize();
+requestAnimationFrame(frame);
+</script>
+<!-- ============ 설정: 여기 두 줄만 채우면 됩니다 (Supabase > Project Settings > API) ============ -->
+<script>
+const SUPABASE_URL = "https://pdmmyqhehecikqxzirzz.supabase.co";   // Project URL
+const SUPABASE_ANON_KEY = "sb_publishable_iOPv9iT8DZNcKDPawNU0gQ_eFQstzZk";              // anon public key (공개되어도 되는 키입니다. service_role 키는 절대 넣지 마세요)
+const EMAIL_DOMAIN = "gmail.com"; // 아이디를 가짜 이메일로 바꿀 때 쓰는 도메인. 메일은 보내지 않습니다. 가입이 "invalid email"로 막히면 본인 도메인으로 변경
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// 온라인 1:1 + 서버 저장 (Supabase 버전). 게임 본체의 전역을 함께 쓴다.
+// 구조: 각자 자기 캐릭터를 계산하고, 상대는 "원격 적"으로 둔다.
+//       때린 쪽이 명중을 판정해 보내고, 맞은 쪽이 내성·방어·회피를 적용해 자기 체력을 깎는다.
+// 계정/저장/매칭/전적 = Supabase Auth + Postgres(RPC), 대전 중 통신 = Supabase Realtime(Broadcast + Presence).
+"use strict";
+const SEND_HZ = 20;            // 초당 전송 횟수. 낮추면 Supabase 메시지 사용량이 줄고, 높이면 부드러워진다
+const GRACE_MS = 5000;         // 상대 연결이 끊긴 뒤 승리 처리까지 기다리는 시간
+const START_TIMEOUT_MS = 15000; // 매칭 후 상대가 접속하지 않으면 취소하는 시간
+const NAME_RE = /^[A-Za-z0-9_가-힣]{2,12}$/;
+const NOT_CONFIGURED = "Supabase 설정이 필요합니다 — index.html 안의 SUPABASE_URL / SUPABASE_ANON_KEY 를 채워 주세요";
+
+const sb = (window.supabase && !/YOUR-/.test(SUPABASE_URL))
+  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: { persistSession: true, autoRefreshToken: true },
+      realtime: { params: { eventsPerSecond: 40 } }
+    })
+  : null;
+
+const online = { token: null, uid: null, name: "", record: null, waiting: false, saveTimer: 0, room: null, pollTimer: 0, match: null };
+const $ = id => document.getElementById(id);
+const num = (v, lo, hi) => (Number.isFinite(v) ? clamp(v, lo, hi) : 0);
+const status = s => { $("netStatus").textContent = s; };
+const errText = e => {
+  const m = String(e?.message || e || "");
+  if (/Invalid login credentials/i.test(m)) return "아이디 또는 비밀번호가 틀렸습니다";
+  if (/already registered|already been registered/i.test(m)) return "이미 있는 아이디입니다";
+  if (/rate limit|too many/i.test(m)) return "시도가 너무 많습니다. 잠시 뒤에 다시 해주세요";
+  if (/Failed to fetch|NetworkError|network/i.test(m)) return "서버에 연결할 수 없습니다";
+  if (/invalid/i.test(m) && /email/i.test(m)) return "가입 실패: index.html 의 EMAIL_DOMAIN 을 메일 수신이 가능한 도메인으로 바꿔 보세요";
+  return m || "서버 오류";
+};
+
+// ---------------------------------------------------------------- 계정 / 저장
+// Supabase Auth 는 이메일이 필요하므로, 아이디를 해시해 가짜 이메일로 바꿔 쓴다 (메일은 실제로 보내지 않는다).
+async function emailFor(name) {
+  if (!(window.crypto && crypto.subtle)) throw new Error("https 또는 localhost 에서 접속해야 합니다");
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name.toLowerCase()));
+  const hex = [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join("");
+  return "mw" + hex.slice(0, 40) + "@" + EMAIL_DOMAIN;
+}
+async function loadProfile() {
+  const { data, error } = await sb.from("profiles").select("name,unlocked,best,win,lose").eq("id", online.uid).single();
+  if (error) throw error;
+  return data;
+}
+function refreshPanel() {
+  const logged = !!online.token, m = online.match;
+  const busy = online.waiting || !!pvp || !!m;
+  $("authBox").hidden = logged;
+  $("lobbyBox").hidden = !logged;
+  if (logged && online.record) $("who").textContent = `${online.name} · ${online.record.win}승 ${online.record.lose}패`;
+  for (const id of ["quickBtn", "createBtn", "joinBtn", "logoutBtn"]) $(id).disabled = busy;
+  $("cancelBtn").hidden = !(online.waiting || (m && !m.started));
+}
+function applySave(save) {
+  unlocked = new Set(CHARS.filter(c => c.tier === "C").map(c => c.id));
+  for (const id of save.unlocked || []) if (CHARS.some(c => c.id === id)) unlocked.add(id);
+  best = { ...(save.best || {}) };
+  sel = fighter = Math.max(0, CHARS.findIndex(c => unlocked.has(c.id)));
+}
+function pushSave() {
+  if (!online.token) return;
+  clearTimeout(online.saveTimer);
+  online.saveTimer = setTimeout(flushSave, 400);
+}
+async function flushSave() {
+  clearTimeout(online.saveTimer);
+  if (!online.token || !sb) return;
+  try {
+    const { error } = await sb.rpc("save_progress", { p_unlocked: [...unlocked], p_best: best });
+    if (error) throw error;
+  } catch (e) { status("저장 실패 — 다시 시도합니다"); online.saveTimer = setTimeout(flushSave, 5000); }
+}
+function signedIn(p) {
+  online.name = p.name; online.record = { win: p.win, lose: p.lose };
+  if (state !== "menu") { finishRun(); state = "menu"; }
+  applySave(p);
+  status("서버에 저장됩니다. 캔버스에서 우클릭으로 출전 캐릭터를 고른 뒤 상대를 찾으세요.");
+  refreshPanel();
+}
+function signedOut(text) {
+  clearTimeout(online.saveTimer);
+  online.token = null; online.uid = null; online.waiting = false;
+  stopPolling();
+  if (online.match) closeMatch(online.match);
+  if (pvp) { pvp = null; state = "menu"; }
+  best = {}; initSave(); // 비로그인(이 브라우저) 기록으로 되돌림
+  status(text); refreshPanel();
+}
+async function auth(kind) {
+  if (!sb) return status(NOT_CONFIGURED);
+  const name = $("userName").value.trim(), password = $("userPw").value;
+  if (!NAME_RE.test(name)) return status("아이디는 2~12자 (한글·영문·숫자·_)");
+  if (password.length < 6 || password.length > 72) return status("비밀번호는 6자 이상");
+  try {
+    const email = await emailFor(name);
+    let res;
+    if (kind === "register") {
+      res = await sb.auth.signUp({ email, password, options: { data: { name } } });
+      if (res.error) throw res.error;
+      if (!res.data.session) throw new Error("Supabase 에서 Authentication > Providers > Email 의 'Confirm email' 을 꺼 주세요");
+    } else {
+      res = await sb.auth.signInWithPassword({ email, password });
+      if (res.error) throw res.error;
+    }
+    online.uid = res.data.user.id; online.token = res.data.session.access_token;
+    if (kind === "register") await flushSave(); // 지금까지의 해금 기록을 새 계정으로 옮김
+    $("userPw").value = "";
+    signedIn(await loadProfile());
+  } catch (e) { online.token = null; online.uid = null; status(errText(e)); }
+}
+
+// ---------------------------------------------------------------- 매칭 (DB 함수 + 폴링)
+function stopPolling() { clearInterval(online.pollTimer); online.pollTimer = 0; }
+function startPolling(id) {
+  stopPolling();
+  online.pollTimer = setInterval(async () => {
+    if (!online.waiting || online.room?.id !== id) return stopPolling();
+    const { data, error } = await sb.rpc("poll_room", { p_id: id });
+    if (!online.waiting || online.room?.id !== id) return;
+    if (!error && data && data.guest) { stopPolling(); online.waiting = false; beginMatch(data); refreshPanel(); }
+  }, 1500);
+}
+async function seek(type, extra = {}) {
+  if (!sb) return status(NOT_CONFIGURED);
+  if (online.waiting || online.match || pvp) return;
+  try {
+    await flushSave(); // 보유 캐릭터를 DB 에서 확인하므로 먼저 저장
+    const char = CHARS[fighter].id;
+    const res = type === "queue" ? await sb.rpc("quick_match", { p_char: char })
+      : type === "create" ? await sb.rpc("create_room", { p_char: char })
+      : await sb.rpc("join_room", { p_code: extra.code, p_char: char });
+    if (res.error) throw res.error;
+    const room = res.data;
+    online.room = room;
+    if (room.guest) beginMatch(room); // 이미 기다리던 상대가 있었음
+    else {
+      online.waiting = true;
+      status(room.code ? `방 코드 ${room.code} — 친구에게 알려주세요` : "상대를 찾는 중…");
+      startPolling(room.id);
+    }
+  } catch (e) { status(errText(e)); }
+  refreshPanel();
+}
+async function cancelSeek() {
+  const m = online.match;
+  if (m && !m.started) return abortMatch(m, "취소했습니다");
+  stopPolling(); online.waiting = false; online.room = null;
+  try { await sb.rpc("cancel_waiting"); } catch (e) {}
+  status("취소했습니다"); refreshPanel();
+}
+
+// ---------------------------------------------------------------- 대전 채널 (Realtime)
+const outbox = [];
+function peer(d) {
+  const m = online.match;
+  if (!m || !m.started || m.over) return;
+  if (d.k === "s") { const i = outbox.findIndex(x => x.k === "s"); if (i >= 0) outbox.splice(i, 1); } // 최신 상태만
+  outbox.push(d);
+}
+function flushOut() {
+  const m = online.match;
+  if (!m || !m.started || !outbox.length) return;
+  m.ch.send({ type: "broadcast", event: "g", payload: { b: outbox.splice(0) } });
+}
+setInterval(flushOut, 1000 / SEND_HZ);
+
+async function beginMatch(room) {
+  const host = room.host === online.uid;
+  const oppId = host ? room.guest : room.host;
+  const info = { you: host ? room.host_char : room.guest_char, opp: { char: host ? room.guest_char : room.host_char } };
+  try {
+    const { data, error } = await sb.from("profiles").select("name,win,lose").eq("id", oppId).single();
+    if (error) throw error;
+    info.opp.name = data.name; info.opp.record = { win: data.win, lose: data.lose };
+  } catch (e) { online.room = null; status(errText(e)); return refreshPanel(); }
+  openMatch(room, oppId, info);
+}
+function openMatch(room, oppId, info) {
+  const ch = sb.channel("mw:" + room.id, { config: { broadcast: { self: false }, presence: { key: online.uid } } });
+  const m = online.match = { id: room.id, oppId, info, ch, started: false, over: false, t0: 0, grace: 0, startTimer: 0 };
+  ch.on("broadcast", { event: "g" }, ({ payload }) => onBatch(m, payload));
+  ch.on("presence", { event: "sync" }, () => onPresence(m));
+  ch.on("presence", { event: "leave" }, ({ key }) => { if (key === oppId) oppLeft(m); });
+  ch.subscribe(st => {
+    if (st === "SUBSCRIBED") ch.track({ at: Date.now() });
+    else if ((st === "CHANNEL_ERROR" || st === "TIMED_OUT") && !m.started && online.match === m) abortMatch(m, "대전 채널에 연결하지 못했습니다");
+  });
+  m.startTimer = setTimeout(() => { if (!m.started && online.match === m) abortMatch(m, "상대가 접속하지 않아 취소되었습니다"); }, START_TIMEOUT_MS);
+  status("상대 접속을 기다리는 중…");
+  refreshPanel();
+}
+function closeMatch(m) {
+  clearTimeout(m.startTimer); clearTimeout(m.grace);
+  try { sb.removeChannel(m.ch); } catch (e) {}
+  if (online.match === m) { online.match = null; online.room = null; outbox.length = 0; }
+}
+function abortMatch(m, text) { closeMatch(m); status(text); refreshPanel(); }
+function onPresence(m) {
+  if (online.match !== m || m.over) return;
+  const st = m.ch.presenceState();
+  if (!st[online.uid] || !st[m.oppId]) return;
+  if (m.grace) { clearTimeout(m.grace); m.grace = 0; if (pvp) showMsg("상대가 다시 연결되었습니다"); }
+  if (m.started) return;
+  m.started = true; m.t0 = Date.now(); clearTimeout(m.startTimer);
+  startPvp(m.info);
+  refreshPanel();
+}
+function oppLeft(m) {
+  if (online.match !== m || !m.started || m.over || m.grace) return;
+  if (pvp) showMsg("상대 연결 끊김 — 잠시 후 승리 처리됩니다");
+  m.grace = setTimeout(() => { m.grace = 0; if (!m.over) finishMatch(m, true, "disconnect"); }, GRACE_MS);
+}
+function onBatch(m, payload) {
+  if (online.match !== m || !pvp || pvp.over || m.over) return;
+  for (const d of Array.isArray(payload?.b) ? payload.b : []) {
+    if (d && d.k === "over") { finishMatch(m, true, d.reason === "forfeit" ? "forfeit" : "ko"); return; }
+    if (pvp && !pvp.over) onPeer(d);
+  }
+}
+// 게임 본체가 부르던 서버 메시지 자리: 내가 졌다는 알림만 처리한다
+function wsSend(o) {
+  const m = online.match;
+  if (!m || !m.started || m.over || !o) return;
+  if (o.t === "dead" || o.t === "forfeit") {
+    const reason = o.t === "forfeit" ? "forfeit" : "ko";
+    outbox.push({ k: "over", reason }); flushOut();
+    finishMatch(m, false, reason);
+  }
+}
+async function finishMatch(m, win, reason) {
+  if (m.over) return;
+  m.over = true; clearTimeout(m.grace); m.grace = 0;
+  let rec = null, saved = true;
+  try {
+    const call = sb.rpc("report_result", { p_match: m.id, p_winner: win ? online.uid : m.oppId, p_reason: reason, p_seconds: Math.round((Date.now() - m.t0) / 1000) });
+    const { data, error } = await Promise.race([call, new Promise((_, no) => setTimeout(() => no(new Error("시간 초과")), 8000))]);
+    if (error) throw error;
+    rec = data;
+  } catch (e) {
+    saved = false;
+    status("전적 저장 실패: " + errText(e));
+    rec = { win: (online.record?.win || 0) + (win ? 1 : 0), lose: (online.record?.lose || 0) + (win ? 0 : 1) };
+  }
+  endPvp({ win, reason, record: rec, saved });
+  setTimeout(() => closeMatch(m), 1500);
+}
+
+// ---------------------------------------------------------------- 대전 시작 / 종료
+function pvpRes(id) { // 1:1 결투에서 쓰던 종별 내성표. C티어(결투 상대가 아니던 종)는 플레이어 내성표
+  if (ENEMY["r_" + id]) return ENEMY["r_" + id].res;
+  return { ...PGRES[PGRAM[id]], ...PUNI[id] };
+}
+function startPvp(m) {
+  const mine = CHARS.findIndex(c => c.id === m.you), theirs = CHARS.findIndex(c => c.id === m.opp.char);
+  if (mine < 0 || theirs < 0) return;
+  if (state === "play") finishRun();
+  const me = CHARS[mine], oc = CHARS[theirs];
+  // 방을 만든 쪽/들어온 쪽 구분 없이 각자 화면에서 자신이 왼쪽에 서도록, 상대 좌표는 좌우 반전해 그린다.
+  fighter = mine; duelTarget = theirs; mode = "duel";
+  pvp = { name: m.opp.name, char: oc, over: false, applying: false, dots: {}, dotTag: {}, fx: [], acc: 0, snap: null, age: 0, ghost: { proj: [], clouds: [], minions: [] } };
+  startGame("duel");
+  status(`대전 중: ${m.opp.name}`);
+  cv.focus(); cv.scrollIntoView({ block: "nearest" });
+}
+function makeRemote(oc) {
+  const e = makeEnemy(ENEMY["r_" + oc.id] ? "r_" + oc.id : "ecoli", V(arena.cx + 300, arena.cy));
+  Object.assign(e, {
+    type: "r_" + oc.id, name: `${pvp.name} · ${oc.name}`, r: oc.r, speed: oc.speed, color: oc.color, style: oc.style, res: pvpRes(oc.id),
+    gram: ENEMY["r_" + oc.id]?.gram ?? PGRAM[oc.id], rival: true, remote: true, hp: oc.mem * hpk, maxhp: oc.mem * hpk, hpShow: oc.mem * hpk,
+    atp: 100, life: 0, aw: false, awaken: false, shieldT: 0, frenzy: 0, biofilm: false, vuln: 0, evade: 0, evTxt: 0, ccGrace: 0, cc: 1, kbMul: 1,
+    ddt: 0, ddir: V(1, 0), roar: 0, neck: 0, rootT: 0, engMul: 1, act: null, heading: PI, minions: 0
+  });
+  return e;
+}
+function endPvp(m) {
+  online.record = m.record;
+  if (!pvp) return;
+  pvp.over = true; pvp.result = m;
+  state = m.win ? "win" : "dead";
+  status(m.saved === false ? (m.win ? "승리! (전적 저장에 실패했습니다)" : "패배. (전적 저장에 실패했습니다)")
+    : m.win ? "승리! 전적이 저장되었습니다" : "패배. 전적이 저장되었습니다");
+  refreshPanel();
+}
+function leavePvp() {
+  if (online.match) closeMatch(online.match);
+  pvp = null; state = "menu"; mouse.l = false; status("다음 상대를 찾을 수 있습니다"); refreshPanel();
+}
+
+// ---------------------------------------------------------------- 보내기
+const mx = x => 2 * (AW / 2) - x;       // 좌우 반전 (상대 화면 <-> 내 화면)
+const mang = a => PI - a;
+
+// 매 프레임: 지속 피해/밀림/둔화를 모아 SEND_HZ 로 내 상태와 함께 전송
+function pvpTick(dt) {
+  const e = duel.rv;
+  pvp.age += dt;
+  if (pvp.snap) { // 상대 위치 보간
+    const s = pvp.snap, t = Math.min(pvp.age, 0.1);
+    e.pos = lerpV(e.pos, V(s.x + s.vx * t, s.y + s.vy * t), 1 - Math.exp(-25 * dt));
+    e.heading = lerpAng(e.heading, s.face, 1 - Math.exp(-25 * dt));
+  }
+  e.flash = Math.max(0, e.flash - dt); e.evTxt = Math.max(0, e.evTxt - dt);
+  e.hpShow = Math.max(e.hp, e.hpShow - e.maxhp * 0.22 * dt);
+  // 몸끼리 겹치지 않게 (내 쪽만 밀려남)
+  if (!(P.lunge_t > 0 || P.dash_t > 0 || e.ddt > 0 || P.held > 0 || e.status.engulf > 0)) {
+    const dd = dist(e.pos, P.pos), mn = (e.r + P.r) * 0.85;
+    if (dd < mn && dd > 0.01) { P.pos = add(P.pos, mul(nrm(sub(P.pos, e.pos)), (mn - dd) * 0.5)); boundPos(P.pos, 30); }
+  }
+  pvp.acc += dt;
+  if (pvp.acc < 1 / SEND_HZ) return;
+  pvp.acc = 0;
+  for (const tag of Object.keys(pvp.dots)) peer({ k: "dmg", a: pvp.dots[tag], tag, dot: true });
+  pvp.dots = {};
+  if (len(e.push) > 1) { peer({ k: "push", x: -e.push.x, y: e.push.y }); e.push = V(0, 0); }
+  if (e.slow_f < 1) { peer({ k: "slow" }); e.slow_f = 1; }
+  const r1 = v => Math.round(v * 10) / 10;
+  peer({
+    k: "s", x: r1(mx(P.pos.x)), y: r1(P.pos.y), vx: r1(-P.vel.x), vy: r1(P.vel.y), face: r1(mang(P.face)),
+    hp: r1(P.mem), atp: r1(P.atp), life: r1(P.life), sh: r1(P.shield), fr: r1(P.frenzy), bio: P.biofilm, vuln: r1(P.vuln),
+    para: r1(P.para), grab: r1(P.grabbed), grace: r1(P.ccGrace), inf: r1(P.infect), inv: r1(P.invaded), mark: r1(P.mark),
+    ev: r1(Math.max(P.evade, P.spore)), dash: P.dash_t > 0 || P.lunge_t > 0, neck: r1(P.neck), cyst: r1(P.cyst), spore: r1(P.spore),
+    proj: pproj.slice(0, 40).map(p => [r1(mx(p.pos.x)), r1(p.pos.y), r1(-p.vel.x), r1(p.vel.y), p.r]),
+    clouds: clouds.slice(0, 12).map(c => [r1(mx(c.pos.x)), r1(c.pos.y), r1(c.r), r1(c.life / c.max), c.shield ? 1 : 0]),
+    minions: minions.slice(0, 10).map(m => [r1(mx(m.pos.x)), r1(m.pos.y), r1(mang(m.ang))]),
+    fx: pvp.fx.splice(0, 12)
+  });
+}
+// 게임 본체의 훅에서 호출
+function netDamage(amount, tag, dot) {
+  if (dot) pvp.dots[tag] = (pvp.dots[tag] || 0) + amount;
+  else peer({ k: "dmg", a: amount, tag, dot: false });
+}
+function netFx(kind, pos, ang, reach, half, life) {
+  if (!pvp.applying && pvp.fx.length < 12) pvp.fx.push([kind, mx(pos.x), pos.y, mang(ang), reach, half, life]);
+}
+
+// ---------------------------------------------------------------- 받기
+function onPeer(d) {
+  if (!d || !duel) return;
+  const e = duel.rv;
+  const open = P.evade <= 0 && P.spore <= 0; // 회피/포자 중에는 상태이상 무효
+  pvp.applying = true;
+  try {
+    if (d.k === "s") onSnapshot(d, e);
+    else if (d.k === "took") {
+      const a = num(d.a, 0, 9999);
+      if (d.immune) addText(add(e.pos, V(0, -e.r - 14)), "면역", col(0.6, 0.6, 0.6));
+      else if (a >= 1) { addText(add(e.pos, V(rf(-8, 8), -e.r - 10)), String(Math.round(a)), col(1, 1, 1)); e.flash = 0.1; sfx("hit"); shake = Math.max(shake, Math.min(a * 0.12, 4)); }
+    } else if (d.k === "say") addText(add(e.pos, V(0, -e.r - 24)), String(d.s).slice(0, 12), col(1, 0.85, 0.5));
+    else if (state !== "play" || duel.intro > 0) return;
+    else if (d.k === "dmg") {
+      const before = P.mem, dot = !!d.dot, tag = String(d.tag);
+      hurt(num(d.a, 0, 600), dot, tag);
+      if (!dot) peer({ k: "took", a: before - P.mem, immune: pres(tag) <= 0 });
+    } else if (d.k === "push") { if (open) P.push = add(P.push, V(num(d.x, -4000, 4000), num(d.y, -4000, 4000))); }
+    else if (d.k === "slow") P.slow = Math.max(P.slow, 0.15);
+    else if (d.k === "para") {
+      const t = num(d.t, 0, 2);
+      if (open && P.ccGrace <= 0) { P.root = Math.max(P.root, t); P.para = t; P.ccGrace = t + 1.1; pvpSay("마비!"); }
+      else if (P.ccGrace > 0) pvpSay("저항");
+    } else if (d.k === "grab") {
+      if (open && P.dash_t <= 0 && P.held <= 0 && P.ccGrace <= 0 && pres("engulf") > 0) {
+        const t = num(d.t, 0, 4);
+        P.held = t; P.held_by = e.id; P.grabbed = t; P.ccGrace = t + 1.5; P.vel = V(0, 0);
+        P.grabDps = num(d.dps, 0, 60); P.grabTag = String(d.tag);
+        showMsg("붙잡혔다! Space로 뿌리쳐라"); pvpSay("삼킴!");
+      }
+    } else if (d.k === "invade") { if (open && pres("invade") >= 0.5) { P.invaded = 4; pvpSay("침투!"); } }
+    else if (d.k === "infect") { if (open && pres("phage") > 0 && P.infect <= 0) { P.infect = 3.2; P.infectDmg = num(d.dmg, 0, 100); pvpSay("감염!"); } }
+    else if (d.k === "lyse") { if (P.infect > 0) { P.infect = 0; pvp.applying = false; playerLysis(); } }
+    else if (d.k === "mark") { if (open) { P.mark = 6; pvpSay("표식"); } }
+  } finally { if (pvp) pvp.applying = false; }
+}
+function pvpSay(s) { addText(add(P.pos, V(0, -P.r - 28)), s, col(1, 0.9, 0.4)); peer({ k: "say", s }); }
+function onSnapshot(d, e) {
+  const first = !pvp.snap;
+  pvp.snap = { x: num(d.x, 0, AW), y: num(d.y, 0, AH), vx: num(d.vx, -2000, 2000), vy: num(d.vy, -2000, 2000), face: num(d.face, -10, 10) };
+  pvp.age = 0;
+  if (first) e.pos = V(pvp.snap.x, pvp.snap.y);
+  const t = v => num(v, 0, 999);
+  Object.assign(e, {
+    hp: num(d.hp, 0, e.maxhp), atp: num(d.atp, 0, 100), life: t(d.life), shieldT: t(d.sh), frenzy: t(d.fr), biofilm: !!d.bio, vuln: t(d.vuln),
+    ccGrace: t(d.grace), evade: t(d.ev), ddt: d.dash ? 0.1 : 0, neck: num(d.neck, 0, 1.2), rootT: t(d.cyst), spore: t(d.spore)
+  });
+  e.ddir = fromAng(pvp.snap.face);
+  Object.assign(e.status, { paralyzed: t(d.para), engulf: t(d.grab), infected: t(d.inf), invaded: t(d.inv), marked: t(d.mark) });
+  const list = a => (Array.isArray(a) ? a.slice(0, 40) : []);
+  pvp.ghost = {
+    proj: list(d.proj).map(p => ({ pos: V(p[0], p[1]), vel: V(p[2], p[3]), r: num(p[4], 1, 20) })),
+    clouds: list(d.clouds).map(c => ({ pos: V(c[0], c[1]), r: num(c[2], 0, 250), k: num(c[3], 0, 1), shield: !!c[4] })),
+    minions: list(d.minions).map(m => ({ pos: V(m[0], m[1]), ang: m[2] }))
+  };
+  e.minions = pvp.ghost.minions.length;
+  for (const f of list(d.fx)) {
+    if (!["arc", "line", "ring"].includes(f[0])) continue;
+    addFx(f[0], V(f[1], f[2]), f[3], num(f[4], 0, 900), num(f[5], 0, 4), e.color, num(f[6], 0.05, 1));
+    sfx("foe");
+  }
+}
+// 내가 받는 지속 효과
+function pvpStatus(dt) {
+  const tick = k => { P[k] = Math.max(0, P[k] - dt); };
+  for (const k of ["para", "ccGrace", "mark", "invaded", "grabbed"]) tick(k);
+  if (P.invaded > 0) hurt(7 * dt, true, "invade");
+  if (P.held <= 0) P.grabbed = 0;
+  const e = duel.rv;
+  if (P.grabbed > 0 && P.held_by === e.id) {
+    hurt(P.grabDps * dt, true, P.grabTag);
+    P.pos = lerpV(P.pos, add(e.pos, mul(fromAng(e.heading), e.r * 0.4)), 1 - Math.exp(-10 * dt));
+  }
+}
+function drawGhosts() {
+  const e = duel.rv, g = pvp.ghost, c = e.color;
+  for (const cl of g.clouds) {
+    const hc = cl.shield ? col(0.5, 0.8, 1) : c;
+    fc(cl.pos.x, cl.pos.y, cl.r, K2(hc, 0.2 * cl.k + 0.06));
+    sc(cl.pos.x, cl.pos.y, cl.r, cl.shield ? K2(hc, 0.6) : K(1, 0.45, 0.35, 0.5 * cl.k + 0.15), 2);
+  }
+  for (const m of g.minions) org(m.pos, m.ang, "rod", 6, c, tGlobal + m.pos.x * 0.01, 0, 0.9);
+  const t = Math.min(pvp.age, 0.1);
+  for (const p of g.proj) {
+    const x = p.pos.x + p.vel.x * t, y = p.pos.y + p.vel.y * t;
+    fc(x, y, p.r * 1.8, K2(c, 0.25)); fc(x, y, p.r, K2(c)); fc(x, y, p.r * 0.45, K(1, 1, 1, 0.85));
+  }
+}
+
+// ---------------------------------------------------------------- 화면 연결
+(function initOnline() {
+  if (!sb) { status(NOT_CONFIGURED); $("authBox").hidden = true; return; }
+  $("authBox").addEventListener("submit", e => { e.preventDefault(); auth("login"); });
+  $("registerBtn").onclick = () => auth("register");
+  $("logoutBtn").onclick = async () => {
+    await flushSave();
+    try { await sb.auth.signOut(); } catch (e) {}
+    if (online.token) signedOut("로그아웃했습니다");
+  };
+  $("quickBtn").onclick = () => seek("queue");
+  $("createBtn").onclick = () => seek("create");
+  $("joinBtn").onclick = () => {
+    const code = $("roomCode").value.trim();
+    if (code) seek("join", { code }); else status("방 코드를 입력하세요");
+  };
+  $("cancelBtn").onclick = cancelSeek;
+  sb.auth.onAuthStateChange((ev, session) => { // 콜백 안에서는 await 하지 않는다
+    if (ev === "TOKEN_REFRESHED" && session) online.token = session.access_token;
+    else if (ev === "SIGNED_OUT" && online.token) signedOut("로그아웃되었습니다");
+  });
+  sb.auth.getSession().then(async ({ data }) => {
+    const s = data?.session;
+    if (!s) return refreshPanel();
+    online.uid = s.user.id; online.token = s.access_token;
+    try { signedIn(await loadProfile()); }
+    catch (err) { online.token = null; online.uid = null; status(errText(err)); refreshPanel(); }
+  });
+  refreshPanel();
+})();
+
+</script>
+</body></html>
+
+</body></html>
