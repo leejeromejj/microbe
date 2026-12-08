@@ -40,6 +40,26 @@
   #netStatus { color: var(--accent); }
 </style>
 
+<style id="touchCss">
+  /* 터치 조작 (iPad/태블릿): 대전·플레이 중에만 표시 */
+  #touchUI { display: none; }
+  body.touch-play #touchUI { display: block; }
+  body.touch-play .hint, body.touch-play .warn { display: none !important; }
+  #touchUI, #touchUI * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; -webkit-tap-highlight-color: transparent; }
+  #tjoy { position: fixed; left: max(24px, env(safe-area-inset-left, 0px)); bottom: max(24px, env(safe-area-inset-bottom, 0px)); width: 150px; height: 150px; border-radius: 50%; background: rgba(95, 227, 198, 0.12); border: 2px solid rgba(95, 227, 198, 0.45); z-index: 50; }
+  #tknob { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; background: rgba(95, 227, 198, 0.55); border: 2px solid rgba(215, 241, 245, 0.8); pointer-events: none; }
+  .tbtn { position: fixed; width: 76px; height: 76px; border-radius: 50%; z-index: 50; display: flex; align-items: center; justify-content: center; font: 700 20px "Noto Sans KR", system-ui, sans-serif; color: #d7f1f5; background: rgba(7, 32, 43, 0.7); border: 2px solid rgba(95, 227, 198, 0.6); }
+  .tbtn.on { background: rgba(95, 227, 198, 0.55); color: #03121a; }
+  #tbJ { right: max(24px, env(safe-area-inset-right, 0px)); bottom: max(24px, env(safe-area-inset-bottom, 0px)); width: 92px; height: 92px; font-size: 24px; }
+  #tbK { right: calc(max(24px, env(safe-area-inset-right, 0px)) + 108px); bottom: max(24px, env(safe-area-inset-bottom, 0px)); }
+  #tbL { right: max(24px, env(safe-area-inset-right, 0px)); bottom: calc(max(24px, env(safe-area-inset-bottom, 0px)) + 108px); }
+  #tbD { right: calc(max(24px, env(safe-area-inset-right, 0px)) + 96px); bottom: calc(max(24px, env(safe-area-inset-bottom, 0px)) + 96px); font-size: 15px; }
+  #tbMenu { right: max(12px, env(safe-area-inset-right, 0px)); top: max(12px, env(safe-area-inset-top, 0px)); width: auto; height: 38px; border-radius: 19px; padding: 0 14px; font-size: 14px; }
+  #touchHint { display: none; font-size: 13px; color: #ffcf8a; line-height: 1.6; }
+  @media (pointer: coarse) { #touchHint { display: block; } }
+  @media (pointer: coarse) { .net input { font-size: 16px; } .net button { padding: 9px 12px; } } /* iOS 입력창 자동 확대 방지 */
+</style>
+
 <div class="wrap">
   <div class="net">
     <b>온라인 1:1</b>
@@ -62,7 +82,7 @@
   </div>
   <canvas id="c" width="1280" height="720" tabindex="0"></canvas>
   <div class="hint"><b>WASD</b> 이동 · <b>마우스</b> 조준 · <b>J/K/L</b> 또는 <b>마우스 좌/우클릭·E</b> 스킬 · <b>Space</b> 대시 · <b>ESC</b> 메뉴. 캔버스를 한 번 클릭해야 키 입력이 들어갑니다. 선택 화면에서는 좌클릭으로 결투 상대, 우클릭으로 내 캐릭터를 고릅니다(키보드: Q 내 캐릭터, F 결투). 효과음은 M, 배경음악은 N으로 켜고 끕니다. 처음에는 하급(C티어) 미생물만 쓸 수 있고, 나머지는 1:1 결투 승리나 조건 완수로 해금됩니다. 1:1 결투는 상대가 내 실제 능력치와 스킬로 싸우며, 등급이 두 단계 이상 높은 상대는 사실상 불가능한 수준입니다.</div>
-  <div class="warn">키보드와 마우스가 필요한 테스트 빌드라 모바일에서는 조작이 어렵습니다.</div>
+  <div id="touchHint">터치 조작: 왼쪽 조이스틱 이동 · 오른쪽 J/K/L 스킬·대시 버튼 · 화면을 드래그하면 직접 조준(기본은 가장 가까운 적 자동 조준). 선택 화면에서는 탭으로 선택, <b>길게 누르면 출전 캐릭터</b>로 지정됩니다.</div>
 </div>
 
 <script>
@@ -3188,4 +3208,111 @@ function drawGhosts() {
 </script>
 </body></html>
 
+<div id="touchUI">
+  <div id="tjoy"><div id="tknob"></div></div>
+  <div class="tbtn" id="tbJ" data-code="KeyJ">J</div>
+  <div class="tbtn" id="tbK" data-code="KeyK">K</div>
+  <div class="tbtn" id="tbL" data-code="KeyL">L</div>
+  <div class="tbtn" id="tbD" data-code="Space">대시</div>
+  <div class="tbtn" id="tbMenu">나가기</div>
+</div>
+<script>
+// ============================================================ 터치 조작 (iPad/태블릿)
+// 게임 본체가 읽는 keys / mouse 에 값을 넣어 주는 방식이라 게임 코드는 건드리지 않는다.
+// 왼쪽 조이스틱=이동(WASD), 오른쪽 버튼=스킬 J/K/L·대시(Space), 조준=가장 가까운 적 자동 (화면을 드래그하면 직접 조준).
+// 메뉴: 탭=선택/시작, 길게 누르기=출전 캐릭터 지정(우클릭).
+(function touchControls() {
+  const isTouch = (window.matchMedia && matchMedia("(pointer: coarse)").matches) || navigator.maxTouchPoints > 0;
+  if (!isTouch) return;
+  const ui = document.getElementById("touchUI");
+  const joy = document.getElementById("tjoy"), knob = document.getElementById("tknob");
+  const held = new Set(); // 터치가 넣어 둔 키 코드
+  const press = c => { held.add(c); keys.add(c); };
+  const release = c => { held.delete(c); keys.delete(c); };
+  const releaseAll = () => { for (const c of [...held]) release(c); mouse.l = mouse.r = false; };
+
+  // ---- 조이스틱
+  let joyId = null;
+  const setDir = (dx, dy) => {
+    const R = 75, mag = Math.hypot(dx, dy), k = mag > R ? R / mag : 1;
+    knob.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+    const nx = dx / R, ny = dy / R, dead = 0.3;
+    (nx < -dead ? press : release)("KeyA"); (nx > dead ? press : release)("KeyD");
+    (ny < -dead ? press : release)("KeyW"); (ny > dead ? press : release)("KeyS");
+  };
+  const joyMove = e => { const r = joy.getBoundingClientRect(); setDir(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2)); };
+  joy.addEventListener("pointerdown", e => { e.preventDefault(); if (joyId !== null) return; joyId = e.pointerId; joy.setPointerCapture(e.pointerId); cv.focus(); joyMove(e); });
+  joy.addEventListener("pointermove", e => { if (e.pointerId === joyId) joyMove(e); });
+  const joyEnd = e => { if (e.pointerId !== joyId) return; joyId = null; knob.style.transform = ""; for (const c of ["KeyA", "KeyD", "KeyW", "KeyS"]) release(c); };
+  joy.addEventListener("pointerup", joyEnd); joy.addEventListener("pointercancel", joyEnd);
+
+  // ---- 스킬/대시 버튼
+  for (const b of ui.querySelectorAll(".tbtn[data-code]")) {
+    const code = b.dataset.code; let id = null;
+    b.addEventListener("pointerdown", e => { e.preventDefault(); if (id !== null) return; id = e.pointerId; b.setPointerCapture(e.pointerId); cv.focus(); press(code); b.classList.add("on"); initAudio(); });
+    const end = e => { if (e.pointerId !== id) return; id = null; release(code); b.classList.remove("on"); };
+    b.addEventListener("pointerup", end); b.addEventListener("pointercancel", end);
+  }
+  // ---- 나가기 (ESC 와 같음: 대전 중에는 한 번 더 누르면 기권)
+  document.getElementById("tbMenu").addEventListener("pointerdown", e => {
+    e.preventDefault(); cv.focus();
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent("keyup", { code: "Escape", key: "Escape", bubbles: true }));
+  });
+
+  // ---- 캔버스 터치: 메뉴 탭/길게 누르기, 플레이 중에는 수동 조준
+  const fire = (type, e, button) => cv.dispatchEvent(new MouseEvent(type, { clientX: e.clientX, clientY: e.clientY, button, bubbles: true, cancelable: true }));
+  let tap = null, aimId = null, manualUntil = 0;
+  const aimFrom = e => { const p = canvasPos(e); mouse.x = p.x; mouse.y = p.y; manualUntil = performance.now() + 1500; };
+  cv.addEventListener("pointerdown", e => {
+    if (e.pointerType === "mouse") return; // 마우스는 원래 처리 그대로
+    e.preventDefault(); cv.focus(); initAudio();
+    if (state === "play") { if (aimId === null) { aimId = e.pointerId; aimFrom(e); } return; }
+    if (state === "menu") {
+      const t = tap = { id: e.pointerId, x: e.clientX, y: e.clientY, e, moved: false, long: false };
+      t.timer = setTimeout(() => { if (tap === t && !t.moved) { t.long = true; fire("mousedown", t.e, 2); fire("mouseup", t.e, 2); } }, 450);
+      return;
+    }
+    fire("mousedown", e, 0); fire("mouseup", e, 0); // 결과 화면: 탭하면 나가기
+  });
+  cv.addEventListener("pointermove", e => {
+    if (e.pointerType === "mouse") return;
+    if (e.pointerId === aimId) aimFrom(e);
+    if (tap && e.pointerId === tap.id && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 12) tap.moved = true;
+  });
+  const canvasUp = e => {
+    if (e.pointerType === "mouse") return;
+    if (e.pointerId === aimId) aimId = null;
+    if (tap && e.pointerId === tap.id) {
+      clearTimeout(tap.timer);
+      if (!tap.moved && !tap.long) { fire("mousedown", e, 0); fire("mouseup", e, 0); }
+      tap = null;
+    }
+  };
+  cv.addEventListener("pointerup", canvasUp);
+  cv.addEventListener("pointercancel", e => { if (e.pointerId === aimId) aimId = null; if (tap && e.pointerId === tap.id) { clearTimeout(tap.timer); tap = null; } });
+  cv.addEventListener("touchstart", e => e.preventDefault(), { passive: false }); // iOS 확대/스크롤/길게누르기 메뉴 방지
+
+  // ---- 자동 조준 + 화면 표시 전환
+  let wasPlay = false;
+  (function loop() {
+    const play = state === "play";
+    if (play !== wasPlay) {
+      wasPlay = play;
+      document.body.classList.toggle("touch-play", play);
+      if (play) { cv.focus(); cv.scrollIntoView({ block: "center" }); } else { releaseAll(); knob.style.transform = ""; joyId = null; }
+    }
+    if (play && typeof P !== "undefined" && P && performance.now() > manualUntil) {
+      const list = (duel && duel.rv) ? [duel.rv] : enemies;
+      let bestE = null, bd = Infinity;
+      for (const e of list) { if (!e || e.dead || !e.pos) continue; const d = dist(e.pos, P.pos); if (d < bd) { bd = d; bestE = e; } }
+      if (bestE) {
+        mouse.x = clamp((bestE.pos.x - camPos.x - camOff.x) * camZoom + VW / 2, 0, VW);
+        mouse.y = clamp((bestE.pos.y - camPos.y - camOff.y) * camZoom + VH / 2, 0, VH);
+      }
+    }
+    requestAnimationFrame(loop);
+  })();
+})();
+</script>
 </body></html>
